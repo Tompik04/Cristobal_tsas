@@ -8,6 +8,19 @@
    Si MODO_PRUEBA = true, usa datos de ejemplo en memoria (mock).
    ============================================================ */
 
+// Falla de conexion: el pedido no salio, o salio y no sabemos que contesto el
+// servidor. Se distingue de un error del servidor (que respondio y dijo que no)
+// porque ante la duda una escritura NO se puede reintentar a ciegas.
+class ErrorDeRed extends Error {
+  constructor(mensaje) { super(mensaje); this.name = "ErrorDeRed"; this.esDeRed = true; }
+}
+
+// Texto corto y en castellano para mostrarle al usuario.
+function mensajeDeError(e) {
+  if (e && e.esDeRed) return e.message;
+  return String(e && e.message ? e.message : e);
+}
+
 const SB = {
   url: () => CONFIG.SUPABASE_URL + "/rest/v1",
   headers: () => ({
@@ -19,6 +32,30 @@ const SB = {
   // Tope de filas que devuelve PostgREST por respuesta (max-rows del servidor).
   // Es del servidor, no del código: no se puede subir desde acá.
   PAGINA: 1000,
+
+  // Un fetch sin timeout espera PARA SIEMPRE. Si la conexion se cuelga (wifi
+  // malo, Supabase lento), el await nunca vuelve: el boton se queda en
+  // "Procesando..." y no aparece ni un error. Paso en produccion con una venta
+  // con tarjeta (7/11/26): no se grabo nada y la pantalla quedo muda.
+  TIMEOUT_MS: 20000,
+  TIMEOUT_SUBIDA_MS: 60000, // subir una imagen puede tardar bastante mas
+
+  // fetch con corte por tiempo. Cualquier falla de conexion sale como ErrorDeRed,
+  // para que quien escribe sepa que el resultado es INCIERTO y no reintente solo.
+  async pedir(url, opts, ms) {
+    const tope = ms || this.TIMEOUT_MS;
+    const ctrl = new AbortController();
+    const reloj = setTimeout(() => ctrl.abort(), tope);
+    try {
+      return await fetch(url, Object.assign({}, opts || {}, { signal: ctrl.signal }));
+    } catch (e) {
+      throw new ErrorDeRed(e && e.name === "AbortError"
+        ? "El servidor no respondio en " + Math.round(tope / 1000) + " segundos."
+        : "No se pudo conectar con el servidor.");
+    } finally {
+      clearTimeout(reloj);
+    }
+  },
 
   // GET con filtros (querystring tipo PostgREST).
   //
@@ -34,7 +71,7 @@ const SB = {
     let desde = 0;
     // tope de seguridad para no quedar en un loop infinito si el server repite lotes
     for (let vuelta = 0; vuelta < 100; vuelta++) {
-      const res = await fetch(this.url() + "/" + tabla + q, {
+      const res = await this.pedir(this.url() + "/" + tabla + q, {
         headers: Object.assign(this.headers(), {
           "Range-Unit": "items",
           "Range": desde + "-" + (desde + this.PAGINA - 1),
@@ -52,7 +89,7 @@ const SB = {
   },
   // INSERT
   async insert(tabla, filas) {
-    const res = await fetch(this.url() + "/" + tabla, {
+    const res = await this.pedir(this.url() + "/" + tabla, {
       method: "POST",
       headers: Object.assign(this.headers(), { "Prefer": "return=representation" }),
       body: JSON.stringify(filas),
@@ -62,7 +99,7 @@ const SB = {
   },
   // UPDATE con filtro
   async update(tabla, query, cambios) {
-    const res = await fetch(this.url() + "/" + tabla + "?" + query, {
+    const res = await this.pedir(this.url() + "/" + tabla + "?" + query, {
       method: "PATCH",
       headers: Object.assign(this.headers(), { "Prefer": "return=representation" }),
       body: JSON.stringify(cambios),
@@ -72,7 +109,7 @@ const SB = {
   },
   // DELETE con filtro
   async remove(tabla, query) {
-    const res = await fetch(this.url() + "/" + tabla + "?" + query, {
+    const res = await this.pedir(this.url() + "/" + tabla + "?" + query, {
       method: "DELETE",
       headers: this.headers(),
     });
@@ -83,7 +120,7 @@ const SB = {
   // tienen que resolverse en la base y no en el navegador, como sumar stock sin
   // leerlo antes.
   async rpc(fn, args) {
-    const res = await fetch(this.url() + "/rpc/" + fn, {
+    const res = await this.pedir(this.url() + "/rpc/" + fn, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(args || {}),
@@ -95,7 +132,7 @@ const SB = {
   // UPSERT (insertar o actualizar si existe la clave única)
   async upsert(tabla, filas, onConflict) {
     const oc = onConflict ? "?on_conflict=" + onConflict : "";
-    const res = await fetch(this.url() + "/" + tabla + oc, {
+    const res = await this.pedir(this.url() + "/" + tabla + oc, {
       method: "POST",
       headers: Object.assign(this.headers(), { "Prefer": "resolution=merge-duplicates,return=representation" }),
       body: JSON.stringify(filas),
@@ -108,7 +145,7 @@ const SB = {
   // sube (o reemplaza) un archivo en el bucket 'prendas'
   async subirImagen(nombre, file) {
     const url = CONFIG.SUPABASE_URL + "/storage/v1/object/prendas/" + nombre;
-    const res = await fetch(url, {
+    const res = await this.pedir(url, {
       method: "POST",
       headers: {
         "apikey": CONFIG.SUPABASE_KEY,
@@ -117,7 +154,7 @@ const SB = {
         "x-upsert": "true", // reemplaza si ya existe
       },
       body: file,
-    });
+    }, this.TIMEOUT_SUBIDA_MS);
     if (!res.ok) throw new Error("subirImagen: " + res.status + " " + (await res.text()));
     return true;
   },
@@ -209,7 +246,7 @@ const API = {
       const real = rows.length ? String(rows[0].valor) : "1234";
       return { ok: String(pin) === real };
     } catch (e) {
-      return { ok: false, error: String(e) };
+      return { ok: false, error: mensajeDeError(e) };
     }
   },
 
@@ -220,7 +257,7 @@ const API = {
       const rows = await SB.select("config", "clave=eq.CODIGO_PRIVADO&select=valor");
       const real = rows.length ? String(rows[0].valor) : "0000";
       return { ok: String(codigo) === real };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // lee el recargo de tarjeta desde la tabla config de Supabase y actualiza CONFIG.
@@ -239,7 +276,7 @@ const API = {
       if (v > 1) v = v / 100;
       CONFIG.RECARGO_TARJETA = v;
       return { ok: true, recargo: v };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // ---------- STOCK ----------
@@ -248,7 +285,7 @@ const API = {
     try {
       const rows = await SB.select("stock", "select=*&order=codigo");
       return { ok: true, stock: rows.map(stockDeDB) };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   async agregarStock(items) {
@@ -318,7 +355,7 @@ const API = {
       try { if (ingresos.length) await SB.insert("stock_ingresos", ingresos); }
       catch (e) { console.error("No se pudo registrar el log de ingresos de stock:", e); }
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // ajusta la cantidad de una fila específica por su id
@@ -332,7 +369,7 @@ const API = {
       const filas = await SB.rpc("ajustar_stock", { p_id: Number(id), p_delta: Number(delta) });
       if (!filas || !filas.length) return { ok: false, error: "No encontrado" };
       return { ok: true, cantidad: Number(filas[0].cantidad) || 0 };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // lee el log de ingresos de stock (para contar cuántas prendas entraron por mes)
@@ -399,7 +436,7 @@ const API = {
         await SB.update("stock", "id=eq." + r.id, { cantidad: (Number(r.cantidad) || 0) + delta });
       }
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // Descuenta stock SOLO si alcanza, bloqueando la fila en la base.
@@ -415,7 +452,7 @@ const API = {
       });
       const r = (filas && filas[0]) || { exito: false, disponible: 0 };
       return { ok: true, exito: !!r.exito, disponible: Number(r.disponible) || 0 };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e), esDeRed: !!(e && e.esDeRed) }; }
   },
 
   // elimina una fila específica por su id
@@ -424,7 +461,7 @@ const API = {
     try {
       await SB.remove("stock", "id=eq." + enc(id));
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // actualiza precios de TODAS las filas de un código+categoría (precio del modelo)
@@ -435,7 +472,7 @@ const API = {
       if (categoria) q += "&categoria=eq." + enc(categoria);
       await SB.update("stock", q, { precio_venta: precio, precio_costo: costo });
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // edita una fila específica de stock por su id (marca, código, precios)
@@ -449,7 +486,7 @@ const API = {
       if (campos.costo != null) c.precio_costo = campos.costo;
       if (Object.keys(c).length) await SB.update("stock", "id=eq." + enc(id), c);
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // edita marca y/o código de TODAS las filas de un código+categoría
@@ -465,7 +502,7 @@ const API = {
       if (nuevo.costo != null) campos.precio_costo = nuevo.costo;
       if (Object.keys(campos).length) await SB.update("stock", q, campos);
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // ---------- VENTAS ----------
@@ -534,23 +571,45 @@ const API = {
           sinStock: true,
           error: r.ok
             ? `No hay stock de ${etiqueta}: quedan ${r.disponible}. Puede que se haya vendido desde otro dispositivo.`
-            : `No se pudo reservar ${etiqueta}. Revisá la conexión.`,
+            : `No se pudo reservar ${etiqueta}: ${r.error || "falló la conexión"}. No se grabó la venta, probá de nuevo.`,
         };
       }
 
       try {
         await SB.insert("ventas", filas);
       } catch (e) {
-        // la venta no se pudo grabar: devolver TODO el stock reservado, si no
-        // quedan prendas descontadas sin ninguna venta que las respalde
-        for (const d of reservadas) {
-          await this.ajustarStockPorVariante(d.codigo, d.talle, d.color, d.cantidad);
+        // Una request que se corta por timeout PUEDE haber llegado igual. Si
+        // devolvemos el stock a ciegas y la venta si quedo grabada, el stock
+        // queda inflado y la prenda se vende dos veces. Asi que primero se
+        // pregunta a la base si las filas estan.
+        let estado = "incierto";
+        try {
+          const hay = await SB.select("ventas", "select=id&id=like." + enc(id + "-*"));
+          estado = (hay && hay.length) ? "grabada" : "no-grabada";
+        } catch (e2) { estado = "incierto"; }
+
+        // llego igual: la venta existe, el stock ya esta descontado, todo bien
+        if (estado === "grabada") return { ok: true, idVenta: id, stockAvisos: [] };
+
+        // no llego: devolver el stock reservado y dejar que se reintente
+        if (estado === "no-grabada") {
+          for (const d of reservadas) {
+            await this.ajustarStockPorVariante(d.codigo, d.talle, d.color, d.cantidad);
+          }
+          return { ok: false, error: mensajeDeError(e), reintentable: true };
         }
-        return { ok: false, error: String(e) };
+
+        // no sabemos: NO se toca el stock. Devolverlo podria duplicar la venta y
+        // dejarlo podria faltar una prenda; entre las dos, la que no cobra dos
+        // veces. Se avisa para revisar el historial antes de reintentar.
+        return {
+          ok: false, incierto: true, idVenta: id,
+          error: mensajeDeError(e) + " No sabemos si la venta se grabo: fijate en el historial ANTES de volver a cobrar.",
+        };
       }
 
       return { ok: true, idVenta: id, stockAvisos: [] };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   async getVentas() {
@@ -558,7 +617,7 @@ const API = {
     try {
       const rows = await SB.select("ventas", "select=*&order=fecha_hora.desc");
       return { ok: true, ventas: rows.map(ventaDeDB) };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   async restaurarVenta(id) {
@@ -596,7 +655,7 @@ const API = {
         deshizoCambio: !!(v.es_cambio && v.cambio_de),
         stockRepuesto: !!(rStock && rStock.ok),
       };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // corre a mano el límite de la ventana de cambio de una venta (excepción).
@@ -608,13 +667,13 @@ const API = {
     try {
       await SB.update("ventas", "id=eq." + enc(idVenta), { limite_cambio: fecha || null });
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   async anularVenta(id) {
     if (CONFIG.MODO_PRUEBA) return this._mock("anularVenta", { id });
     try { await SB.remove("ventas", "id=eq." + enc(id)); return { ok: true }; }
-    catch (e) { return { ok: false, error: String(e) }; }
+    catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // ---------- INTERCAMBIO ----------
@@ -663,7 +722,7 @@ const API = {
       if (p.voucherUsado) await this.usarVoucher(p.voucherUsado);
       if (p.sobranteVoucher) await this.crearVoucher(p.sobranteVoucher);
       return { ok: true, idIntercambio: "I-" + Date.now() };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // ---------- VOUCHERS ----------
@@ -693,7 +752,7 @@ const API = {
           monto: Number(r.monto) || 0, metodoPago: r.metodo_pago || "",
         })),
       };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // ids de señas que YA tienen su venta de cambio creada (para no re-habilitarlas).
@@ -729,7 +788,7 @@ const API = {
       // las prendas salen del stock (quedan reservadas para el cliente)
       for (const l of lineas) await this.ajustarStockPorVariante(l.codigo, l.talle, l.color, -l.cantidad);
       return { ok: true, total };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   async pagarSena(senaId, monto, metodoPago, fecha) {
@@ -740,7 +799,7 @@ const API = {
         monto: Number(monto) || 0, metodo_pago: metodoPago || "",
       }]);
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // Al completarse una seña, se crea una venta por cada prenda para que se pueda CAMBIAR.
@@ -777,7 +836,7 @@ const API = {
       });
       await SB.insert("ventas", filas);
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   async actualizarEstadoSena(senaId, estado) {
@@ -785,7 +844,7 @@ const API = {
     try {
       await SB.update("senas", "id=eq." + enc(senaId), { estado });
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // Cancela la seña: las prendas vuelven al stock.
@@ -797,7 +856,7 @@ const API = {
       if (borrarPagos) await SB.remove("sena_pagos", "sena_id=eq." + enc(senaId));
       await SB.update("senas", "id=eq." + enc(senaId), { estado: "cancelada" });
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // marca una venta como que ya generó un voucher (evita duplicar)
@@ -806,7 +865,7 @@ const API = {
     try {
       await SB.update("ventas", "id=eq." + enc(idVenta), { voucher_generado: idVoucher });
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // ===== FACTURAS =====
@@ -815,7 +874,7 @@ const API = {
     try {
       const rows = await SB.select("facturas", "select=*&order=fecha.desc");
       return { ok: true, facturas: rows.map(facturaDeDB) };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   async crearFactura(f) {
@@ -830,7 +889,7 @@ const API = {
         fecha: f.fecha || new Date().toISOString(),
       }]);
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   async editarFactura(id, f) {
@@ -842,7 +901,7 @@ const API = {
         banco: f.banco || "", cuotas: Number(f.cuotas) || 1, monto: Number(f.monto) || 0,
       });
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // marcar una factura como ya facturada (o desmarcarla)
@@ -851,7 +910,7 @@ const API = {
     try {
       await SB.update("facturas", "id=eq." + enc(id), { facturada: !!valor });
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   async eliminarFactura(id) {
@@ -859,7 +918,7 @@ const API = {
     try {
       await SB.remove("facturas", "id=eq." + enc(id));
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // siguiente número de factura (el mayor guardado + 1, con ceros a la izquierda)
@@ -904,7 +963,7 @@ const API = {
     try {
       const rows = await SB.select("vouchers", "select=*&order=fecha.desc");
       return { ok: true, vouchers: rows.map(voucherDeDB) };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   async crearVoucher(v) {
@@ -921,7 +980,7 @@ const API = {
         pagado: v.pagado != null ? v.pagado : (v.comprado ? (v.monto || 0) : 0),
       }]);
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   async actualizarVoucher(id, cambios) {
@@ -937,7 +996,7 @@ const API = {
       if (cambios.origen !== undefined) c.origen = cambios.origen;
       await SB.update("vouchers", "id=eq." + enc(id), c);
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   async usarVoucher(id) { return this.actualizarVoucher(id, { usado: true }); },
@@ -950,7 +1009,7 @@ const API = {
     try {
       const rows = await SB.select("gastos", "select=*&order=fecha.desc");
       return { ok: true, gastos: rows.map(gastoDeDB) };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
   async crearGasto(g) {
     if (CONFIG.MODO_PRUEBA) return { ok: true };
@@ -960,17 +1019,17 @@ const API = {
         fecha: g.fecha, categoria: g.categoria || "", recurrente: !!g.recurrente,
       }]);
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
   async actualizarGasto(id, cambios) {
     if (CONFIG.MODO_PRUEBA) return { ok: true };
     try { await SB.update("gastos", "id=eq." + enc(id), cambios); return { ok: true }; }
-    catch (e) { return { ok: false, error: String(e) }; }
+    catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
   async eliminarGasto(id) {
     if (CONFIG.MODO_PRUEBA) return { ok: true };
     try { await SB.remove("gastos", "id=eq." + enc(id)); return { ok: true }; }
-    catch (e) { return { ok: false, error: String(e) }; }
+    catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // ---------- IMÁGENES ----------
@@ -981,7 +1040,7 @@ const API = {
       const nombre = nombreImagen(codigo, categoria) + ".png";
       await SB.subirImagen(nombre, file);
       return { ok: true, url: SB.urlImagen(nombre) };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
   // URL pública de la imagen de un código+categoría (con cache-busting opcional)
   urlImagenCodigo(codigo, categoria) {
@@ -994,14 +1053,14 @@ const API = {
     try {
       const rows = await SB.select("caja", "select=*&order=denominacion");
       return { ok: true, caja: rows.map((r) => ({ denominacion: Number(r.denominacion), cantidad: Number(r.cantidad) || 0 })) };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
   async setCajaCantidad(denominacion, cantidad) {
     if (CONFIG.MODO_PRUEBA) return { ok: true };
     try {
       await SB.update("caja", "denominacion=eq." + denominacion, { cantidad: Math.max(0, cantidad) });
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // ---------- CUENTAS CORRIENTES ----------
@@ -1021,19 +1080,19 @@ const API = {
         items: items.map((i) => ({ id: i.id, cuentaId: i.cuenta_id, codigo: i.codigo, marca: i.marca, talle: String(i.talle), color: i.color, cantidad: Number(i.cantidad) || 0, precio: Number(i.precio) || 0, fecha: normalizarFechaISO(i.fecha), vencimiento: i.vencimiento || null })),
         pagos: pagos.map((p) => ({ id: p.id, cuentaId: p.cuenta_id, monto: Number(p.monto) || 0, salda: p.salda != null ? Number(p.salda) : null, metodoPago: p.metodo_pago, fecha: normalizarFechaISO(p.fecha) })),
       };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
   async crearCuenta(c) {
     if (CONFIG.MODO_PRUEBA) return { ok: true };
     try {
       await SB.insert("cuentas", [{ id: c.id, nombre: c.nombre, apellido: c.apellido || "", telefono: c.telefono || "" }]);
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
   async eliminarCuenta(id) {
     if (CONFIG.MODO_PRUEBA) return { ok: true };
     try { await SB.remove("cuentas", "id=eq." + enc(id)); return { ok: true }; }
-    catch (e) { return { ok: false, error: String(e) }; }
+    catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
   // agregar prendas a una cuenta (descuenta stock, suma deuda, NO es ingreso aún)
   async agregarItemsCuenta(cuentaId, lineas) {
@@ -1047,7 +1106,7 @@ const API = {
       await SB.insert("cuenta_items", filas);
       for (const l of lineas) await this.ajustarStockPorVariante(l.codigo, l.talle, l.color, -l.cantidad);
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
   // corre a mano el vencimiento de una prenda de cuenta corriente (excepción).
   // fecha = "yyyy-mm-dd", o null para volver al vencimiento derivado de siempre.
@@ -1056,7 +1115,7 @@ const API = {
     try {
       await SB.update("cuenta_items", "id=eq." + enc(itemId), { vencimiento: fecha || null });
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   async quitarItemCuenta(itemId, item) {
@@ -1066,7 +1125,7 @@ const API = {
       if (item) await this.ajustarStockPorVariante(item.codigo, item.talle, item.color, item.cantidad);
       await SB.remove("cuenta_items", "id=eq." + enc(itemId));
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
   // registrar un pago (baja deuda, ES ingreso con método de pago)
   // monto = lo cobrado al cliente (con recargo si es tarjeta); salda = cuánto baja la deuda base
@@ -1079,13 +1138,13 @@ const API = {
         fecha: fecha || new Date().toISOString(),
       }]);
       return { ok: true };
-    } catch (e) { return { ok: false, error: String(e) }; }
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
   // eliminar un pago (revierte: la deuda vuelve a subir)
   async eliminarPagoCuenta(pagoId) {
     if (CONFIG.MODO_PRUEBA) return { ok: true };
     try { await SB.remove("cuenta_pagos", "id=eq." + enc(pagoId)); return { ok: true }; }
-    catch (e) { return { ok: false, error: String(e) }; }
+    catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
   // ---------- MOCK (datos de ejemplo si MODO_PRUEBA) ----------

@@ -743,11 +743,38 @@ function abrirPopupVenta(lineas, opts) {
         <div class="modal-total"><span>Vuelto</span><span id="vueltoVal">$0</span></div>
       </div>
 
+      <p class="esperando-aviso" id="esperandoAviso" hidden></p>
       <div class="modal-actions">
         <button class="btn-ghost" id="cancelar">Cancelar</button>
         <button class="btn-primary" id="confirmar" disabled>Confirmar</button>
       </div>
     </div>`;
+
+  // Avisa en pantalla cuando el servidor tarda. Sin esto, una conexion colgada
+  // dejaba el boton en "Procesando..." sin una sola palabra, y no habia forma
+  // de saber si estaba trabajando o si se habia muerto.
+  const avisoEl = () => document.getElementById("esperandoAviso");
+  let relojesAviso = [];
+  function empezarEspera() {
+    const mostrar = (txt, clase) => {
+      const el = avisoEl();
+      if (!el) return;
+      el.textContent = txt;
+      el.className = "esperando-aviso" + (clase ? " " + clase : "");
+      el.hidden = false;
+    };
+    mostrar("Guardando la venta... no cierres ni recargues la página.");
+    relojesAviso = [
+      setTimeout(() => mostrar("Está tardando más de lo normal. Puede ser la conexión o el servidor; esperá unos segundos.", "lento"), 5000),
+      setTimeout(() => mostrar("Sigue sin responder. En 20 segundos corta solo y te avisa si se guardó o no.", "lento"), 12000),
+    ];
+  }
+  function terminarEspera() {
+    relojesAviso.forEach(clearTimeout);
+    relojesAviso = [];
+    const el = avisoEl();
+    if (el) { el.hidden = true; el.textContent = ""; }
+  }
 
   const btnConf = document.getElementById("confirmar");
   const recargoLine = document.getElementById("recargoLine");
@@ -1088,6 +1115,43 @@ function abrirPopupVenta(lineas, opts) {
     recalcular();
   };
 
+  // ===== BORRADOR DE FACTURA =====
+  // Los datos de facturacion se tipean a mano y son varios. Si la venta falla y
+  // hay que recargar, volver a cargarlos es un garron (el carrito ya se
+  // conservaba, la factura no). Se guardan en localStorage igual que el carrito.
+  const CLAVE_FAC = "cristobal_factura_borrador";
+  const CAMPOS_FAC = ["facNumero", "facNombre", "facDni", "facTel", "facTarjeta", "facBanco", "facCuotas"];
+  // un borrador viejo no sirve y confunde: es de otro cliente
+  const FAC_VIGENCIA_MS = 12 * 60 * 60 * 1000;
+
+  function guardarBorradorFactura() {
+    try {
+      const datos = {};
+      CAMPOS_FAC.forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) datos[id] = el.value;
+      });
+      const algo = Object.keys(datos).some((k) => String(datos[k] || "").trim() !== "");
+      if (!algo) return;
+      localStorage.setItem(CLAVE_FAC, JSON.stringify({ datos, guardado: Date.now() }));
+    } catch (e) { /* localStorage lleno o bloqueado: no es critico */ }
+  }
+
+  function leerBorradorFactura() {
+    try {
+      const raw = localStorage.getItem(CLAVE_FAC);
+      if (!raw) return null;
+      const d = JSON.parse(raw);
+      if (!d || !d.datos) return null;
+      if (Date.now() - (d.guardado || 0) > FAC_VIGENCIA_MS) { borrarBorradorFactura(); return null; }
+      return d.datos;
+    } catch (e) { return null; }
+  }
+
+  function borrarBorradorFactura() {
+    try { localStorage.removeItem(CLAVE_FAC); } catch (e) { /* ignore */ }
+  }
+
   // ===== PANEL DE FACTURA (lateral, tipo papel) =====
   async function abrirPanelFactura(metodo) {
     if (facturaAbierta) {
@@ -1158,6 +1222,23 @@ function abrirPopupVenta(lineas, opts) {
       </div>`;
     document.getElementById("modalRoot").appendChild(panel);
     requestAnimationFrame(() => panel.classList.add("abierto"));
+
+    // recuperar lo que se habia tipeado antes de un recargo de pagina
+    const borrador = leerBorradorFactura();
+    if (borrador) {
+      let repuestos = 0;
+      CAMPOS_FAC.forEach((id) => {
+        const el = document.getElementById(id);
+        if (el && String(borrador[id] || "").trim() !== "") { el.value = borrador[id]; repuestos++; }
+      });
+      if (repuestos) toast("Datos de factura recuperados");
+    }
+    // guardar en cada tecla, para que no dependa de confirmar nada
+    CAMPOS_FAC.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("input", guardarBorradorFactura);
+    });
+
     document.getElementById("facCerrar").onclick = () => {
       // la factura es obligatoria si se cobra con débito/crédito (en simple o dividido)
       const usados = modoDividido ? [selM1.value, selM2.value] : [metodo1];
@@ -1173,6 +1254,8 @@ function abrirPopupVenta(lineas, opts) {
     const p = document.getElementById("facturaPanel");
     if (p) p.remove();
     facturaAbierta = false;
+    // cerrarlo a mano es decir "esta factura no va": el borrador ya no sirve
+    borrarBorradorFactura();
   }
 
   // lee los datos del panel de factura (o null si no está abierto)
@@ -1286,6 +1369,7 @@ function abrirPopupVenta(lineas, opts) {
       registrando = true;
       btnConf.disabled = true;
       btnConf.textContent = "Registrando...";
+      empezarEspera();
 
       // usar la fecha elegida en el popup (puede ser de un día anterior), no la de hoy
       const fSena = document.getElementById("fechaVenta").value;
@@ -1299,11 +1383,13 @@ function abrirPopupVenta(lineas, opts) {
       );
 
       if (!res.ok) {
+        terminarEspera();
         registrando = false; // falló: se puede reintentar
         btnConf.disabled = false;
         btnConf.textContent = "Registrar seña";
-        return toast("No se pudo registrar la seña");
+        return toast("No se pudo registrar la seña: " + (res.error || "error desconocido"));
       }
+      terminarEspera();
 
       // descontar del stock en memoria (ya se descontó en la base)
       lineas.forEach((l) => {
@@ -1337,6 +1423,7 @@ function abrirPopupVenta(lineas, opts) {
     registrando = true;
     btnConf.disabled = true;
     btnConf.textContent = "Procesando...";
+    empezarEspera();
 
     const { desc, baseConDesc, recargo } = recalcular();
     const precioFinal = baseConDesc + recargo;
@@ -1383,6 +1470,8 @@ function abrirPopupVenta(lineas, opts) {
       precioProducto: baseEfectivo(),
       voucherId: voucherSel ? voucherSel.id : null, descuento: desc,
     });
+
+    terminarEspera();
 
     if (res.ok) {
       // la venta ya quedó guardada. Los pasos que siguen son secundarios: si alguno
@@ -1437,6 +1526,7 @@ function abrirPopupVenta(lineas, opts) {
         State.descuentoCarrito = 0;
         Carritos.sync();
       }
+      borrarBorradorFactura(); // la venta salio: el borrador ya cumplio
       cerrarModal();
       actualizarBadge();
       if (fallos.length) {
@@ -1457,6 +1547,20 @@ function abrirPopupVenta(lineas, opts) {
         const rs = await API.getStock();
         if (rs.ok) State.stock = consolidarStock(rs.stock);
         renderVentasCategorias(document.getElementById("view"));
+        return;
+      }
+      // incierto = se corto la conexion y no pudimos confirmar si la venta quedo.
+      // Reintentar a ciegas puede cobrar dos veces, asi que el boton NO vuelve a
+      // habilitarse: primero hay que mirar el historial.
+      if (res.incierto) {
+        toast(res.error, 12000);
+        btnConf.textContent = "Revisá el historial";
+        const el = avisoEl();
+        if (el) {
+          el.textContent = "No sabemos si la venta se grabó. Abrí el historial en otra pestaña y fijate ANTES de volver a cobrar: si está, cancelá acá; si no está, recargá y cobrá de nuevo.";
+          el.className = "esperando-aviso alerta";
+          el.hidden = false;
+        }
         return;
       }
       toast(res.error || "Error al registrar la venta");

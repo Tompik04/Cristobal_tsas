@@ -460,12 +460,14 @@ function bandaSeccion(seccion, titulo, subtitulo) {
 }
 
 // Toast simple
-function toast(msg) {
+// ms: cuanto queda en pantalla. Por defecto 2200, pero un aviso largo (ej. "no
+// sabemos si la venta se grabo") necesita mas tiempo para alcanzar a leerse.
+function toast(msg, ms) {
   const t = document.createElement("div");
   t.className = "toast";
   t.textContent = msg;
   document.body.appendChild(t);
-  setTimeout(() => t.remove(), 2200);
+  setTimeout(() => t.remove(), ms || 2200);
 }
 
 // Cierra cualquier modal/drawer abierto

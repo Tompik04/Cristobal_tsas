@@ -688,6 +688,12 @@ button { font-family: inherit; }
 .rc-label { font-size: 12px; letter-spacing: 0.08em; color: var(--oak-55); text-transform: uppercase; }
 .rc-val { font-size: 22px; font-weight: 600; }
 /* fila de conteo de prendas (entraron/vendidas/en el local): secundaria, más chica */
+/* aviso mientras se espera al servidor al confirmar una venta */
+.esperando-aviso { margin: 0 0 10px; padding: 9px 12px; border-radius: var(--r); font-size: 13px; line-height: 1.4;
+  background: var(--oak-08); border: 1px solid var(--oak-25); color: var(--pale-oak); text-align: center; }
+.esperando-aviso.lento { border-color: #C9A24B; color: #E8C87A; background: rgba(201,162,75,0.10); }
+.esperando-aviso.alerta { border-color: var(--danger); color: var(--danger); background: rgba(214,106,94,0.10); text-align: left; }
+
 .resumen-acumulado { margin: -0.9rem 0 0; padding: 0 2.5% 1.3rem; text-align: right; font-size: 13px; color: var(--oak-55); }
 .resumen-acumulado strong { font-size: 16px; font-weight: 600; color: var(--gold-bright); margin-left: 4px; }
 .resumen-acumulado.neg strong { color: var(--danger); }
