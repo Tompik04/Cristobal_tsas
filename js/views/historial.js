@@ -242,7 +242,7 @@ function histRowHTML(v, filtroPago, colorCarrito) {
       <div class="c-meta">
         ${v.esVoucher
           ? `<span class="c-vars"><strong>${v.color || "—"}</strong> · saldo ${formatPrecio(v.voucherMonto)}${v.voucherBonif > 0 ? ` · bonificás ${formatPrecio(v.voucherBonif)}` : ""}</span>`
-          : `<span class="c-vars">Talle <strong>${v.talle}</strong> · Color <strong>${v.color}</strong> · x${v.cantidad}${ofertaTxt}</span>`}
+          : `<span class="c-vars">Talle <strong>${talleLegiblePorCodigo(v.talle, v.codigo)}</strong> · Color <strong>${v.color}</strong> · x${v.cantidad}${ofertaTxt}</span>`}
         <span class="c-fecha">${fmtFechaHora(v.fechaHora)}${pago}</span>
         ${v.restaurada ? `<span class="c-estado vencido">Restaurada</span>` : ""}
         ${detalleCambioHTML(v)}
@@ -269,7 +269,7 @@ function bindHistRow(list, v) {
     btn.onclick = () => {
       dobleConfirmacion({
         titulo: "Restaurar compra",
-        mensaje1: `Vas a restaurar la venta de ${v.codigo} (${v.talle}/${v.color}) por ${formatPrecio(v.precioBase)}.`,
+        mensaje1: `Vas a restaurar la venta de ${v.codigo} (${talleLegiblePorCodigo(v.talle, v.codigo)}/${v.color}) por ${formatPrecio(v.precioBase)}.`,
         mensaje2: v.esCambio
           ? "Se deshace el CAMBIO completo: la prenda vuelve al stock, la prenda original sale de nuevo (se la queda el cliente) y su venta vuelve a estar disponible para cambiar. ¿Confirmás?"
           : "La venta se anula, se repone el stock y se anula cualquier voucher usado en ella. ¿Confirmás?",
@@ -319,7 +319,7 @@ function idsDeCambioDe(cambioDe) {
 }
 
 function detalleCambioHTML(v) {
-  const desc = (x) => x ? `${escAttr(x.marca || x.codigo)} <span class="cd-var">${x.talle}/${x.color}</span>` : null;
+  const desc = (x) => x ? `${escAttr(x.marca || x.codigo)} <span class="cd-var">${talleLegiblePorCodigo(x.talle, x.codigo)}/${x.color}</span>` : null;
   // une varias prendas en una sola línea, o avisa si no se pudo resolver ninguna
   const listar = (arr) => {
     const t = (arr || []).map(desc).filter(Boolean);

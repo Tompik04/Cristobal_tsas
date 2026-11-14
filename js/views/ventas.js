@@ -51,7 +51,7 @@ function renderListaProductos(root, categoria) {
   const barra = crearBarraFiltros({
     placeholder: "Buscar por marca o código...",
     campos: [
-      { id: "talle", label: "Talle", tipo: "select", opciones: tallesDisp },
+      { id: "talle", label: "Talle", tipo: "select", opciones: tallesDisp, texto: (t) => talleLegible(t, categoria) },
       { id: "color", label: "Color", tipo: "select", opciones: coloresDisp },
       { id: "minCant", label: "Cant. mín.", tipo: "number" },
     ],
@@ -123,9 +123,12 @@ function filaProductoHTML(p, f) {
   const tallesOpt = talles
     .map((t) => {
       const stockT = disponibles.filter((v) => v.talle === t).reduce((a, v) => a + v.cantidad, 0);
+      // el value sigue siendo el talle crudo: es lo que se guarda y con lo que
+      // se matchea el stock. Solo cambia el texto que se ve.
+      const txt = talleLegible(t, p.categoria);
       return stockT > 0
-        ? `<option value="${t}">${t}</option>`
-        : `<option value="${t}" disabled>${t} (0)</option>`;
+        ? `<option value="${t}">${txt}</option>`
+        : `<option value="${t}" disabled>${txt} (0)</option>`;
     })
     .join("");
 
@@ -393,7 +396,7 @@ function abrirCarrito() {
         <div class="drawer-item ${l.ofertaCarrito ? "di-oferta" : ""}">
           <div class="di-info">
             <strong>${l.codigo}</strong>
-            <span class="di-sub">${l.talle} · ${l.color} · x${l.cantidad}${ofertaLabel(l) ? " · " + ofertaLabel(l) : ""}</span>
+            <span class="di-sub">${talleLegiblePorCodigo(l.talle, l.codigo)} · ${l.color} · x${l.cantidad}${ofertaLabel(l) ? " · " + ofertaLabel(l) : ""}</span>
             ${!enModoCuentaGlobal() ? `<label class="di-ofer-chk"><input type="checkbox" data-ofer="${i}" ${l.ofertaCarrito ? "checked" : ""}> Oferta</label>` : ""}
           </div>
           <span>${formatPrecio(precioLinea(l))}</span>
@@ -592,7 +595,7 @@ function abrirPopupVenta(lineas, opts) {
   let base = calcularBase();
 
   const detalle = lineas
-    .map((l) => `<div class="modal-line"><span>${l.codigo} · ${l.talle}/${l.color} · x${l.cantidad}</span><strong>${formatPrecio(precioLinea(l))}</strong></div>`)
+    .map((l) => `<div class="modal-line"><span>${l.codigo} · ${talleLegiblePorCodigo(l.talle, l.codigo)}/${l.color} · x${l.cantidad}</span><strong>${formatPrecio(precioLinea(l))}</strong></div>`)
     .join("");
 
   const pagos1 = MEDIOS_PAGO.map((m) => `<button class="pay-opt" data-m1="${m}">${m}</button>`).join("");

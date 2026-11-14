@@ -452,7 +452,7 @@ async function abrirVoucherDesdeVenta(v, opts) {
     <div class="modal-overlay" id="gvOv"></div>
     <div class="modal">
       <h2>Generar voucher</h2>
-      <p class="dc-msg">Por la venta de <strong>${escAttr(v.marca || v.codigo)}</strong> (${escAttr(v.talle)}/${escAttr(v.color)}).</p>
+      <p class="dc-msg">Por la venta de <strong>${escAttr(v.marca || v.codigo)}</strong> (${escAttr(talleLegiblePorCodigo(v.talle, v.codigo))}/${escAttr(v.color)}).</p>
       <div class="field">
         <label>Monto del voucher <span style="color:var(--oak-55)">— lo que pagó por la prenda</span></label>
         <input class="sinput" type="number" min="0" id="gvMonto" value="${montoSugerido}">

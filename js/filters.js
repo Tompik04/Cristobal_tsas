@@ -22,15 +22,18 @@ function crearBarraFiltros(config) {
       const sel = document.createElement("select");
       sel.className = "filter-field";
       sel.dataset.filter = c.id;
+      // c.texto: formateador opcional de lo que se VE. El value sigue siendo el
+      // valor crudo, que es con lo que se filtra (ej. talle "S" se ve "S - 1").
+      const verOpcion = (o) => (c.texto ? c.texto(o) : o);
       if (c.porDefecto) {
         // el campo arranca con un valor elegido y NO tiene opción vacía "Todo"
         sel.innerHTML = c.opciones
-          .map((o) => `<option value="${o}"${o === c.porDefecto ? " selected" : ""}>${c.label}: ${o}</option>`)
+          .map((o) => `<option value="${o}"${o === c.porDefecto ? " selected" : ""}>${c.label}: ${verOpcion(o)}</option>`)
           .join("");
       } else {
         // la opción vacía significa "sin filtrar" → se muestra como "Todo"
         sel.innerHTML = `<option value="">${c.label}: Todo</option>` +
-          c.opciones.map((o) => `<option value="${o}">${o}</option>`).join("");
+          c.opciones.map((o) => `<option value="${o}">${verOpcion(o)}</option>`).join("");
       }
       wrap.appendChild(sel);
     } else if (c.tipo === "date") {

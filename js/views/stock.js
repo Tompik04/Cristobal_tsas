@@ -181,8 +181,9 @@ function agregarTodasLasFilas() {
   hacerAgregado();
 }
 
-function selectHTML(opciones, sel) {
-  return opciones.map((o) => `<option value="${o}"${o === sel ? " selected" : ""}>${o}</option>`).join("");
+// texto: formateador opcional para lo que se VE (el value nunca cambia)
+function selectHTML(opciones, sel, texto) {
+  return opciones.map((o) => `<option value="${o}"${o === sel ? " selected" : ""}>${texto ? texto(o) : o}</option>`).join("");
 }
 
 function filaCargaHTML(id, datos) {
@@ -202,7 +203,7 @@ function filaCargaHTML(id, datos) {
       </div>
       <div class="sfield">
         <label>Talle</label>
-        <select data-f="talle">${selectHTML(talles, d.talle || talles[0])}</select>
+        <select data-f="talle">${selectHTML(talles, d.talle || talles[0], (t) => talleLegible(t, StockUI.categoria))}</select>
         <div class="mini-acts">
           <button class="mini-btn" data-act="all-talle">+ Todos</button>
           <button class="mini-btn" data-act="dup-talle">Duplicar</button>
@@ -465,7 +466,7 @@ function bindFilaCarga(row) {
     addBtn.querySelector("i").className = "ti ti-check";
     refrescarPrecio();
     actualizarBarraPendientes();
-    toast(`${d.codigo} ${d.talle}/${d.color} agregado`);
+    toast(`${d.codigo} ${talleLegible(d.talle, StockUI.categoria)}/${d.color} agregado`);
   }
 
   // agregar a pendientes — la fila NO desaparece
@@ -568,7 +569,7 @@ function abrirPendientes(soloRefrescar) {
         <div class="drawer-item">
           <div class="di-info">
             <strong>${p.codigo}</strong>
-            <span class="di-sub">${p.talle} · ${p.color} · x${p.cantidad}</span>
+            <span class="di-sub">${talleLegible(p.talle, p.categoria || StockUI.categoria)} · ${p.color} · x${p.cantidad}</span>
           </div>
           <button class="di-rm" data-prm="${p._pid}"><i class="ti ti-trash"></i></button>
         </div>`).join("")
@@ -656,7 +657,7 @@ function renderExistente(categoria) {
   const barra = crearBarraFiltros({
     placeholder: "Buscar por marca o código...",
     campos: [
-      { id: "talle", label: "Talle", tipo: "select", opciones: tallesDisp },
+      { id: "talle", label: "Talle", tipo: "select", opciones: tallesDisp, texto: (t) => talleLegible(t, categoria) },
       { id: "color", label: "Color", tipo: "select", opciones: coloresDisp },
       { id: "minCant", label: "Cant. mín.", tipo: "number" },
     ],
@@ -763,7 +764,7 @@ function srowAgrupadaHTML(p, f, idx) {
   // con todas las variantes: la fila aparecía bien (tenía ese talle) pero el
   // desplegable arrancaba en otro y se veía una prenda que no era la buscada.
   const tallesOpt = ordenarTalles(new Set(variantesFiltradas(p, f).map((v) => v.talle)))
-    .map((t) => `<option value="${escAttr(t)}">${t}</option>`).join("");
+    .map((t) => `<option value="${escAttr(t)}">${talleLegible(t, p.categoria)}</option>`).join("");
   return `
     <div class="prow srow-agrup" data-idx="${idx}">
       <div class="pcell">
@@ -884,7 +885,7 @@ function bindSrowAgrupada(cont, p, f, idx) {
       if (!resDel || !resDel.ok) return toast("No se pudo quitar la prenda. Revisá la conexión.");
       const idx = State.stock.indexOf(r);
       if (idx >= 0) State.stock.splice(idx, 1);
-      toast(`${r.codigo} ${r.talle}/${r.color} agotado, se quitó`);
+      toast(`${r.codigo} ${talleLegiblePorCodigo(r.talle, r.codigo)}/${r.color} agotado, se quitó`);
       renderStockCategoria(document.getElementById("view"), StockUI.categoria);
       return;
     }
@@ -896,7 +897,7 @@ function bindSrowAgrupada(cont, p, f, idx) {
     const r = refVar(); if (!r) return;
     dobleConfirmacion({
       titulo: "Eliminar stock",
-      mensaje1: `Vas a eliminar el stock de ${r.codigo} (talle ${r.talle}, color ${r.color}).`,
+      mensaje1: `Vas a eliminar el stock de ${r.codigo} (talle ${talleLegiblePorCodigo(r.talle, r.codigo)}, color ${r.color}).`,
       mensaje2: "Se borra esa combinación del inventario. ¿Confirmás?",
       textoBoton: "Eliminar",
       onOk: async () => {
@@ -904,7 +905,7 @@ function bindSrowAgrupada(cont, p, f, idx) {
         if (!res || !res.ok) return toast("No se pudo eliminar el stock. Revisá la conexión.");
         const idx = State.stock.indexOf(r);
         if (idx >= 0) State.stock.splice(idx, 1);
-        toast(`${r.codigo} ${r.talle}/${r.color} eliminado`);
+        toast(`${r.codigo} ${talleLegiblePorCodigo(r.talle, r.codigo)}/${r.color} eliminado`);
         renderStockCategoria(document.getElementById("view"), StockUI.categoria);
       },
     });

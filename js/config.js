@@ -175,14 +175,40 @@ function metodoColoreado(metodo) {
 }
 
 // Listas fijas para cargar stock
-const TALLES = ["S", "M", "L", "XL", "XXL", "3XL", "36", "38", "40", "42", "44", "46", "48", "50", "52", "54"];
+const TALLES = ["S", "M", "L", "XL", "XXL", "3XL", "4XL", "5XL", "6XL", "7XL", "36", "38", "40", "42", "44", "46", "48", "50", "52", "54"];
 const COLORES = ["Negro", "Blanco", "Gris", "Beige", "Azul", "Marrón", "Celeste", "Kaki", "Verde", "Rojo", "Bordó", "Amarillo", "Rosa", "Naranja", "Violeta", "Mostaza"];
 
 // Talles según categoría (provisorio, se ajusta más adelante)
 const TALLES_LETRA = ["S", "M", "L", "XL", "XXL", "3XL", "50", "52", "54"];
 const TALLES_NUMERO = ["36", "38", "40", "42", "44", "46", "48", "50", "52", "54"];
+
+// Remeras: el local maneja letra y numero a la vez, asi que se muestran juntos
+// ("S - 1"). El numero es la POSICION en esta lista y es SOLO para mostrar: en
+// la base se sigue guardando la letra, porque cambiar el dato romperia las
+// filas de stock y de ventas que ya existen.
+const TALLES_REMERA = ["S", "M", "L", "XL", "XXL", "3XL", "4XL", "5XL", "6XL", "7XL"];
+
+// Categorias que muestran el talle con las dos nomenclaturas. Por ahora una
+// sola; si manana entra otra, se agrega aca y anda en toda la pagina.
+const CATEGORIAS_DOBLE_TALLE = ["Remeras M/Corta"];
+
+// Texto del talle para mostrar en pantalla. Fuera de esas categorias, o si el
+// talle no esta en la escala, devuelve el talle tal cual.
+function talleLegible(talle, categoria) {
+  const t = String(talle == null ? "" : talle);
+  if (CATEGORIAS_DOBLE_TALLE.indexOf(categoria) === -1) return t;
+  const i = TALLES_REMERA.indexOf(t);
+  return i === -1 ? t : t + " - " + (i + 1);
+}
+
+// Igual que talleLegible, pero sacando la categoria del codigo de la prenda:
+// ventas, cuenta corriente, senas y vouchers guardan codigo, no categoria.
+function talleLegiblePorCodigo(talle, codigo) {
+  const cat = (typeof categoriaDeStock === "function") ? categoriaDeStock(codigo) : null;
+  return talleLegible(talle, cat);
+}
 const TALLES_POR_CATEGORIA = {
-  "Remeras M/Corta": TALLES_LETRA,
+  "Remeras M/Corta": TALLES_REMERA,
   "Buzos y Camperas": TALLES_LETRA,
   Chaquetas: TALLES_LETRA,
   "Camisa M/Corta": TALLES_LETRA,

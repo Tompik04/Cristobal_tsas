@@ -375,7 +375,7 @@ function abrirDetalleCuenta(cuentaId) {
           <img class="cc-item-img" src="${imgPrenda(i.codigo, categoriaDeStock(i.codigo))}" onerror="this.style.opacity=0.3">
           <div class="cc-item-info">
             <span>${i.marca} · ${i.codigo}</span>
-            <span class="cc-item-var">Talle ${i.talle} · ${i.color} · x${i.cantidad}</span>
+            <span class="cc-item-var">Talle ${talleLegiblePorCodigo(i.talle, i.codigo)} · ${i.color} · x${i.cantidad}</span>
             ${vencido
               ? `<span class="cc-item-venc vencido">Vencida · precio de lista (+${Math.round(CONFIG.RECARGO_TARJETA * 100)}%)</span>`
               : `<span class="cc-item-venc">Vence en ${dias}d · ${fmtFecha(venc.toISOString())}</span>`}
@@ -408,7 +408,7 @@ function abrirDetalleCuenta(cuentaId) {
               <img class="cc-item-img" src="${imgPrenda(i.codigo, categoriaDeStock(i.codigo))}" onerror="this.style.opacity=0.3">
               <div class="cc-item-info">
                 <span>${i.marca} · ${i.codigo}</span>
-                <span class="cc-item-var">Talle ${i.talle} · ${i.color} · x${i.cantidad}</span>
+                <span class="cc-item-var">Talle ${talleLegiblePorCodigo(i.talle, i.codigo)} · ${i.color} · x${i.cantidad}</span>
                 <span class="cc-item-saldada-tag"><i class="ti ti-check"></i> Saldada${i.fechaSaldada ? " el " + fmtFecha(i.fechaSaldada) : ""}</span>
               </div>
               <div class="cc-item-precios">
@@ -556,7 +556,7 @@ function abrirEditarVencimiento(cuentaId, item, pendientes) {
     <div class="modal-overlay" id="evOv"></div>
     <div class="modal">
       <h2>Corregir vencimiento</h2>
-      <p class="dc-msg"><strong>${escAttr(item.marca || item.codigo)}</strong> · ${escAttr(item.talle)}/${escAttr(item.color)}</p>
+      <p class="dc-msg"><strong>${escAttr(item.marca || item.codigo)}</strong> · ${escAttr(talleLegiblePorCodigo(item.talle, item.codigo))}/${escAttr(item.color)}</p>
       <div class="field">
         <label>Vence el</label>
         <input class="sinput" type="date" id="evFecha" value="${actualISO}">
@@ -813,7 +813,7 @@ function senaHTML(s) {
   const pagado = pagadoSena(s.id);
   const saldo = saldoSena(s);
   const pct = s.total > 0 ? Math.min(100, Math.round((pagado / s.total) * 100)) : 0;
-  const prendas = items.map((i) => `${escAttr(i.marca || i.codigo)} (${i.talle}/${i.color})`).join(", ");
+  const prendas = items.map((i) => `${escAttr(i.marca || i.codigo)} (${talleLegiblePorCodigo(i.talle, i.codigo)}/${i.color})`).join(", ");
 
   return `
     <div class="sena-card estado-${s.estado}" data-id="${s.id}">
@@ -849,7 +849,7 @@ function abrirDetalleSena(senaId) {
 
   const itemsHTML = items.map((i) => `
     <div class="sd-item">
-      <span>${escAttr(i.marca || i.codigo)} · ${i.talle}/${i.color} · x${i.cantidad}</span>
+      <span>${escAttr(i.marca || i.codigo)} · ${talleLegiblePorCodigo(i.talle, i.codigo)}/${i.color} · x${i.cantidad}</span>
       <strong>${formatPrecio(i.precio * i.cantidad * (1 - (i.oferta || 0) / 100))}</strong>
     </div>`).join("");
 

@@ -143,7 +143,7 @@ function crowHTML(v) {
         <div class="pinfo"><span class="pmarca">${v.marca}</span><span class="pcod">${v.codigo}</span></div>
       </div>
       <div class="c-meta">
-        <span class="c-vars">Talle <strong>${v.talle}</strong> · Color <strong>${v.color}</strong> · x${v.cantidad}${ofertaTxt}</span>
+        <span class="c-vars">Talle <strong>${talleLegiblePorCodigo(v.talle, v.codigo)}</strong> · Color <strong>${v.color}</strong> · x${v.cantidad}${ofertaTxt}</span>
         <span class="c-fecha">${fmtFechaHora(v.fechaHora)}</span>
         <span class="c-estado ${claseEstado}">${est.label}${limiteCambioCorrido(v) ? ` <i class="ti ti-calendar-check" title="Fecha corrida a mano"></i>` : ""}</span>
       </div>
@@ -235,7 +235,7 @@ function abrirEditarLimiteCambio(v) {
     <div class="modal-overlay" id="elOv"></div>
     <div class="modal">
       <h2>Corregir fecha de cambio</h2>
-      <p class="dc-msg"><strong>${escAttr(v.marca || v.codigo)}</strong> · ${escAttr(v.talle)}/${escAttr(v.color)}</p>
+      <p class="dc-msg"><strong>${escAttr(v.marca || v.codigo)}</strong> · ${escAttr(talleLegiblePorCodigo(v.talle, v.codigo))}/${escAttr(v.color)}</p>
       <div class="field">
         <label>Se puede cambiar hasta el</label>
         <input class="sinput" type="date" id="elFecha" value="${v.limiteCambio || ""}" min="${v.inicioCambio || ""}">
@@ -320,7 +320,7 @@ function abrirIntercambio(ventas) {
         <img src="${imgPrenda(lista[0].codigo, categoriaDeStock(lista[0].codigo))}" onerror="this.style.opacity=0.3">
         <div class="sc-info">
           <strong>${lista[0].marca}</strong>
-          <span class="sc-cod">${lista[0].codigo} · ${lista[0].talle}/${lista[0].color}</span>
+          <span class="sc-cod">${lista[0].codigo} · ${talleLegiblePorCodigo(lista[0].talle, lista[0].codigo)}/${lista[0].color}</span>
           <span class="sc-price">${formatPrecio(valorDevuelto)}</span>
           ${descuentoPersiste ? `<span class="sc-desc-persiste"><i class="ti ti-discount-check"></i> Descuento trasladado (pagó ${formatPrecio(pagoConDescuento)})</span>` : ""}
         </div>
@@ -330,7 +330,7 @@ function abrirIntercambio(ventas) {
         <img src="${imgPrenda(venta.codigo, categoriaDeStock(venta.codigo))}" onerror="this.style.opacity=0.3">
         <div class="sc-info">
           <strong>${venta.marca}</strong>
-          <span class="sc-cod">${venta.codigo} · ${venta.talle}/${venta.color}</span>
+          <span class="sc-cod">${venta.codigo} · ${talleLegiblePorCodigo(venta.talle, venta.codigo)}/${venta.color}</span>
           <span class="sc-price">${formatPrecio(valorPagado(venta))}</span>
         </div>
       </div>`).join("");
@@ -340,7 +340,7 @@ function abrirIntercambio(ventas) {
       <img src="${imgPrenda(l.codigo, categoriaDeStock(l.codigo))}" onerror="this.style.opacity=0.3">
       <div class="sc-info">
         <strong>${l.marca}</strong>
-        <span class="sc-cod">${l.codigo} · ${l.talle}/${l.color} · x${l.cantidad}</span>
+        <span class="sc-cod">${l.codigo} · ${talleLegiblePorCodigo(l.talle, l.codigo)}/${l.color} · x${l.cantidad}</span>
         <span class="sc-price">${formatPrecio(precioLinea(l))}</span>
       </div>
     </div>`).join("");

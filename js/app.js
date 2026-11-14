@@ -238,7 +238,7 @@ function renderBarraCambio() {
   const dif = nuevas - credito;
   const unidades = State.carrito.reduce((a, l) => a + l.cantidad, 0);
 
-  const detalle = c.ventas.map((v) => `${escAttr(v.marca || v.codigo)} ${v.talle}/${v.color}`).join(" + ");
+  const detalle = c.ventas.map((v) => `${escAttr(v.marca || v.codigo)} ${talleLegiblePorCodigo(v.talle, v.codigo)}/${v.color}`).join(" + ");
   let estado, clase;
   if (!unidades) { estado = "Elegí las prendas que se lleva"; clase = "espera"; }
   else if (Math.abs(dif) < 0.5) { estado = "Justo, sin diferencia"; clase = "ok"; }
