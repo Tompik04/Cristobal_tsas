@@ -26,8 +26,30 @@ async function cargarCambios() {
   const limiteDias = CONFIG.DIAS_HISTORIAL_CAMBIOS;
   const desde = new Date(); desde.setDate(desde.getDate() - limiteDias);
 
+  // Las prendas de cuenta corriente no son ventas (viven en cuenta_items), por
+  // eso antes no aparecian aca y no se podian cambiar desde ningun lado. Se
+  // normalizan a la forma de una venta para poder mostrarlas en la misma lista.
+  const rc = await API.getCuentas();
+  const itemsCuenta = (rc && rc.ok && rc.items ? rc.items : [])
+    .filter((i) => i.fecha && new Date(i.fecha) >= desde)
+    .map((i) => {
+      const inicio = fechaLocalISO(i.fecha);
+      const credito = (i.precio || 0) * (i.cantidad || 1);
+      const cta = (rc.cuentas || []).find((c) => c.id === i.cuentaId);
+      return {
+        id: i.id, codigo: i.codigo, marca: i.marca, talle: i.talle, color: i.color,
+        cantidad: i.cantidad || 1, oferta: 0,
+        precioBase: credito, precioProducto: credito,
+        fechaHora: i.fecha,
+        inicioCambio: inicio, limiteCambio: sumarDias(inicio, CONFIG.DIAS_CAMBIO),
+        esItemCuenta: true, cuentaId: i.cuentaId, itemCuenta: i,
+        nombreCuenta: cta ? `${cta.nombre} ${cta.apellido || ""}`.trim() : "Cuenta corriente",
+      };
+    });
+
   _ventasCambios = res.ventas
     .filter((v) => !v.restaurada && !v.cambiada && !v.voucherGenerado && new Date(v.fechaHora) >= desde)
+    .concat(itemsCuenta)
     .sort((a, b) => new Date(b.fechaHora) - new Date(a.fechaHora));
 
   // barra de filtros
@@ -136,25 +158,26 @@ function crowHTML(v) {
   const claseEstado = est.tipo === "vencido" ? "vencido" : est.tipo;
   const ofertaTxt = v.oferta ? ` · ${v.oferta}% off` : "";
   return `
-    <div class="crow ${claseFila}" data-id="${v.id}">
-      <label class="crow-sel"><input type="checkbox" data-act="selc"></label>
+    <div class="crow ${claseFila}${v.esItemCuenta ? " crow-cuenta" : ""}" data-id="${v.id}">
+      <label class="crow-sel">${v.esItemCuenta ? "" : `<input type="checkbox" data-act="selc">`}</label>
       <div class="pcell">
         <img class="pimg" src="${imgPrenda(v.codigo, categoriaDeStock(v.codigo))}" alt="" onerror="this.style.opacity=0.3">
         <div class="pinfo"><span class="pmarca">${v.marca}</span><span class="pcod">${v.codigo}</span></div>
       </div>
       <div class="c-meta">
         <span class="c-vars">Talle <strong>${talleLegiblePorCodigo(v.talle, v.codigo)}</strong> · Color <strong>${v.color}</strong> · x${v.cantidad}${ofertaTxt}</span>
-        <span class="c-fecha">${fmtFechaHora(v.fechaHora)}</span>
+        <span class="c-fecha">${fmtFechaHora(v.fechaHora)}${v.esItemCuenta ? ` · <span class="c-cta-tag"><i class="ti ti-user-dollar"></i> ${escAttr(v.nombreCuenta)}</span>` : ""}</span>
         <span class="c-estado ${claseEstado}">${est.label}${limiteCambioCorrido(v) ? ` <i class="ti ti-calendar-check" title="Fecha corrida a mano"></i>` : ""}</span>
       </div>
       <div class="c-precio">${formatPrecio(v.precioProducto != null ? v.precioProducto : v.precioBase)}</div>
       <div class="c-acts">
+        ${v.esItemCuenta ? "" : `
         <button class="c-swap c-fecha-btn" data-act="editlimite" title="Corregir la fecha límite de cambio">
           <i class="ti ti-calendar"></i>
         </button>
         <button class="c-swap c-voucher" data-act="voucher" title="Cambiar por un voucher">
           <i class="ti ti-ticket"></i>
-        </button>
+        </button>`}
         <button class="c-swap" data-act="swap" title="Realizar cambio">
           <i class="ti ti-arrows-exchange"></i>
         </button>
@@ -173,6 +196,12 @@ function empezarCambio(ventas) {
 function bindCrow(list, v) {
   const row = list.querySelector(`.crow[data-id="${v.id}"]`);
   const swap = row.querySelector('[data-act="swap"]');
+  // una prenda de cuenta corriente arranca su propio flujo: no es una venta y
+  // el cierre tiene que ofrecer que la diferencia vaya a la deuda o se cobre
+  if (v.esItemCuenta) {
+    if (swap) swap.onclick = () => iniciarCambio([v]);
+    return;
+  }
   if (swap) swap.onclick = () => {
     const est = estadoCambio(v);
     if (est.tipo === "vencido") {

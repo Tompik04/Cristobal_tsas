@@ -1095,16 +1095,27 @@ const API = {
     catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
   // agregar prendas a una cuenta (descuenta stock, suma deuda, NO es ingreso aún)
-  async agregarItemsCuenta(cuentaId, lineas) {
+  // opts.sinStock: el stock ya se descontó antes (lo usa el cambio de prenda de
+  // cuenta corriente, que reserva primero). opts.fecha: fecha de alta del item,
+  // para que las prendas que entran por un cambio conserven la del original y
+  // no se corran de lugar en el reparto de pagos ni en el vencimiento.
+  async agregarItemsCuenta(cuentaId, lineas, opts) {
     if (CONFIG.MODO_PRUEBA) return { ok: true };
+    const o = opts || {};
     try {
-      const filas = lineas.map((l, i) => ({
-        id: "CI-" + Date.now() + "-" + i, cuenta_id: cuentaId,
-        codigo: l.codigo, marca: l.marca, talle: l.talle, color: l.color,
-        cantidad: l.cantidad, precio: l.precio,
-      }));
+      const filas = lineas.map((l, i) => {
+        const fila = {
+          id: "CI-" + Date.now() + "-" + i, cuenta_id: cuentaId,
+          codigo: l.codigo, marca: l.marca, talle: l.talle, color: l.color,
+          cantidad: l.cantidad, precio: l.precio,
+        };
+        if (o.fecha) fila.fecha = o.fecha;
+        return fila;
+      });
       await SB.insert("cuenta_items", filas);
-      for (const l of lineas) await this.ajustarStockPorVariante(l.codigo, l.talle, l.color, -l.cantidad);
+      if (!o.sinStock) {
+        for (const l of lineas) await this.ajustarStockPorVariante(l.codigo, l.talle, l.color, -l.cantidad);
+      }
       return { ok: true };
     } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
@@ -1114,6 +1125,115 @@ const API = {
     if (CONFIG.MODO_PRUEBA) return { ok: true };
     try {
       await SB.update("cuenta_items", "id=eq." + enc(itemId), { vencimiento: fecha || null });
+      return { ok: true };
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
+  },
+
+  // Actualiza una prenda de cuenta corriente (la usa el cambio de prenda).
+  async actualizarItemCuenta(itemId, cambios) {
+    if (CONFIG.MODO_PRUEBA) return { ok: true };
+    try {
+      const fila = {};
+      ["codigo", "marca", "color", "cantidad", "precio"].forEach((k) => {
+        if (cambios[k] !== undefined) fila[k] = cambios[k];
+      });
+      if (cambios.talle !== undefined) fila.talle = String(cambios.talle);
+      await SB.update("cuenta_items", "id=eq." + enc(itemId), fila);
+      return { ok: true };
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
+  },
+
+  // ---- Cambio de una prenda que esta en una cuenta corriente ----
+  //
+  // Esa prenda NO es una venta: vive en cuenta_items, asi que no pasa por
+  // registrarIntercambio. Lo que hace este metodo es reservar el stock de lo
+  // que se lleva, devolver al stock lo que trae, y reescribir la fila del item.
+  //
+  // Los tres modos se apoyan en como se calcula la deuda (items menos pagos),
+  // asi que ninguno necesita tocar un total a mano:
+  //
+  //  "cuenta"  el item pasa a valer la prenda nueva. La deuda se mueve sola,
+  //            para arriba o para abajo.
+  //  "pagar"   el item pasa a valer la prenda nueva Y se registra un pago por
+  //            la diferencia. La deuda queda igual que antes y la plata entra
+  //            como ingreso del dia (el caso del regalo: el que compro sigue
+  //            debiendo lo mismo).
+  //  "voucher" el item conserva su precio viejo (la deuda no se mueve) y la
+  //            diferencia a favor sale como voucher.
+  async registrarCambioItemCuenta(p) {
+    if (CONFIG.MODO_PRUEBA) return { ok: true };
+    const item = p.item;
+    const nuevas = (p.lineasNuevas || []).slice();
+    if (!item || !nuevas.length) return { ok: false, error: "Faltan datos del cambio" };
+    const fecha = p.fecha || new Date().toISOString();
+
+    // Precio que va a quedar en la cuenta por cada prenda nueva.
+    // En "voucher" la deuda no se mueve, asi que el credito viejo se reparte
+    // proporcionalmente entre las nuevas en vez de usar el precio de lista.
+    const precioDeLinea = (l) => (l.precio || 0) * (l.cantidad || 1) * (1 - (l.oferta || 0) / 100);
+    const totalNuevas = nuevas.reduce((a, l) => a + precioDeLinea(l), 0);
+    const creditoViejo = (item.precio || 0) * (item.cantidad || 1);
+    const precioEnCuenta = (l) => {
+      if (p.modo !== "voucher") return precioDeLinea(l);
+      return totalNuevas > 0 ? creditoViejo * (precioDeLinea(l) / totalNuevas) : creditoViejo;
+    };
+
+    try {
+      // 1) reservar el stock de lo que se lleva (igual que en una venta)
+      const reservadas = [];
+      for (const l of nuevas) {
+        const r = await this.descontarStock(l.codigo, l.talle, l.color, l.cantidad);
+        if (r.ok && r.exito) { reservadas.push(l); continue; }
+        for (const d of reservadas) {
+          await this.ajustarStockPorVariante(d.codigo, d.talle, d.color, d.cantidad);
+        }
+        const etiqueta = `${l.codigo} ${l.talle}/${l.color}`;
+        return { ok: false, sinStock: true, error: r.ok
+          ? `No hay stock de ${etiqueta}: quedan ${r.disponible}. Puede que se haya vendido desde otro dispositivo.`
+          : `No se pudo reservar ${etiqueta}: ${r.error || "falló la conexión"}. No se cambió nada.` };
+      }
+
+      // 2) reescribir el item con la primera prenda nueva
+      const primera = nuevas[0];
+      const ru = await this.actualizarItemCuenta(item.id, {
+        codigo: primera.codigo, marca: primera.marca, talle: primera.talle,
+        color: primera.color, cantidad: primera.cantidad, precio: precioEnCuenta(primera) / (primera.cantidad || 1),
+      });
+      if (!ru.ok) {
+        for (const d of reservadas) {
+          await this.ajustarStockPorVariante(d.codigo, d.talle, d.color, d.cantidad);
+        }
+        return { ok: false, error: ru.error };
+      }
+
+      // 3) si se lleva mas de una, las demas entran como prendas nuevas de la cuenta
+      if (nuevas.length > 1) {
+        const extra = nuevas.slice(1).map((l) => ({
+          codigo: l.codigo, marca: l.marca, talle: l.talle, color: l.color,
+          cantidad: l.cantidad, precio: precioEnCuenta(l) / (l.cantidad || 1),
+        }));
+        const re = await this.agregarItemsCuenta(item.cuentaId, extra, { sinStock: true, fecha: item.fecha });
+        if (!re.ok) return { ok: false, error: re.error, parcial: true };
+      }
+
+      // 4) la prenda que trae vuelve al stock
+      await this.ajustarStockPorVariante(item.codigo, item.talle, item.color, item.cantidad || 1);
+
+      // 5) la diferencia cobrada: baja la deuda lo mismo que la subio el cambio,
+      //    asi la cuenta queda como estaba y la plata cuenta como ingreso del dia
+      if (p.modo === "pagar" && p.cobrado > 0) {
+        const rp = await this.registrarPagoCuenta(
+          item.cuentaId, p.cobrado, p.metodoPago || "Efectivo", p.diferencia, fecha
+        );
+        if (!rp.ok) return { ok: false, error: rp.error, parcial: true };
+      }
+
+      // 6) voucher por la diferencia a favor
+      if (p.voucher) {
+        const rv = await this.crearVoucher(p.voucher);
+        if (!rv || !rv.ok) return { ok: false, error: "No se pudo crear el voucher", parcial: true };
+      }
+
       return { ok: true };
     } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },

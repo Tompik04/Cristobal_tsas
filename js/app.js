@@ -270,7 +270,11 @@ function renderBarraCambio() {
   };
   document.getElementById("cambioConfirmar").onclick = () => {
     if (!State.carrito.length) return toast("Agregá las prendas que se lleva el cliente");
-    abrirIntercambio(State.cambioEnCurso.ventas);
+    // una prenda de cuenta corriente no es una venta: tiene su propio cierre,
+    // con la opcion de mover la deuda o cobrar la diferencia aparte
+    const devueltas = State.cambioEnCurso.ventas;
+    if (devueltas[0] && devueltas[0].esItemCuenta) return abrirIntercambioCuenta(devueltas[0]);
+    abrirIntercambio(devueltas);
   };
 }
 

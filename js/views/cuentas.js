@@ -349,6 +349,32 @@ function abrirNuevaCuenta() {
 }
 
 // ---- Detalle de cuenta ----
+// Un item de cuenta corriente disfrazado de "venta" para poder reusar la barra
+// de cambio y el carrito. El credito es el precio BASE (sin el recargo por
+// vencimiento): el recargo es un castigo por demorarse en pagar, no algo que la
+// prenda valga al devolverla.
+function itemCuentaComoVenta(item) {
+  const credito = (item.precio || 0) * (item.cantidad || 1);
+  return {
+    id: item.id,
+    codigo: item.codigo, marca: item.marca, talle: item.talle, color: item.color,
+    cantidad: item.cantidad || 1,
+    precioBase: credito, precioProducto: credito,
+    esItemCuenta: true,
+    cuentaId: item.cuentaId,
+    itemCuenta: item,
+  };
+}
+
+// Arranca el cambio de una prenda de cuenta corriente: manda a elegir lo que se
+// lleva el cliente, igual que un cambio de venta.
+function empezarCambioItemCuenta(cuentaId, itemId) {
+  const item = _ccItems.find((i) => i.id === itemId);
+  if (!item) return toast("No se encontró la prenda");
+  cerrarModal();
+  iniciarCambio([itemCuentaComoVenta(Object.assign({}, item, { cuentaId }))]);
+}
+
 function abrirDetalleCuenta(cuentaId) {
   _cuentaAbierta = cuentaId;
   const c = _cuentas.find((x) => x.id === cuentaId);
@@ -388,6 +414,7 @@ function abrirDetalleCuenta(cuentaId) {
           </div>
           <div class="cc-item-acts">
             <button class="v-icon" data-venc="${i.id}" title="Corregir vencimiento"><i class="ti ti-calendar"></i></button>
+            <button class="v-icon" data-cambiar="${i.id}" title="Cambiar esta prenda"><i class="ti ti-arrows-exchange"></i></button>
             <button class="v-icon danger" data-quitar="${i.id}" title="Quitar (repone stock)"><i class="ti ti-x"></i></button>
           </div>
         </div>`;
@@ -413,6 +440,9 @@ function abrirDetalleCuenta(cuentaId) {
               </div>
               <div class="cc-item-precios">
                 <span class="cc-item-precio">${formatPrecio(i.precioActual)}</span>
+              </div>
+              <div class="cc-item-acts">
+                <button class="v-icon" data-cambiar="${i.id}" title="Cambiar esta prenda"><i class="ti ti-arrows-exchange"></i></button>
               </div>
             </div>`).join("")}
         </div>
@@ -480,6 +510,13 @@ function abrirDetalleCuenta(cuentaId) {
   itemsPendientes.forEach((i) => {
     const b = document.querySelector(`[data-venc="${i.id}"]`);
     if (b) b.onclick = () => abrirEditarVencimiento(cuentaId, i, itemsPendientes);
+  });
+
+  // cambiar una prenda por otra. Anda este la cuenta saldada, a medias o en cero:
+  // el cambio es de la prenda, no del estado de la deuda.
+  items.forEach((i) => {
+    const b = document.querySelector(`[data-cambiar="${i.id}"]`);
+    if (b) b.onclick = () => empezarCambioItemCuenta(cuentaId, i.id);
   });
 
   items.forEach((i) => {
@@ -1042,4 +1079,246 @@ function abrirPagoSena(s, saldo) {
     toast(completa ? `Seña completada · El cliente se lleva la prenda${avisoCambio}` : `Pago registrado · ${formatPrecio(monto)}`);
     cargarSenas();
   });
+}
+
+/* ============================================================
+   CAMBIO DE UNA PRENDA DE CUENTA CORRIENTE
+   ============================================================
+   La prenda no es una venta, así que el cierre es propio. Lo que
+   cambia respecto de un cambio normal es que hay tres destinos
+   posibles para la diferencia, según de quién sea la cuenta y
+   quién esté trayendo la prenda. Ver registrarCambioItemCuenta()
+   en api.js para qué hace cada uno con la deuda.
+   ============================================================ */
+
+// Asegura que esten cargadas las cuentas en memoria. El cambio puede arrancar
+// desde la pestana Cambios, donde cuentas.js nunca se renderizo y _cuentas esta
+// vacio: sin esto el popup salia sin el nombre del cliente y sin el estado de
+// pago de la prenda.
+async function asegurarCuentasCargadas() {
+  if (_cuentas.length || _ccItems.length) return true;
+  const res = await API.getCuentas();
+  if (!res.ok) return false;
+  _cuentas = res.cuentas; _ccItems = res.items; _ccPagos = res.pagos;
+  return true;
+}
+
+async function abrirIntercambioCuenta(devuelta) {
+  if (!(await asegurarCuentasCargadas())) return toast("No se pudieron cargar las cuentas. Revisá la conexión.");
+  const item = devuelta.itemCuenta;
+  const cuenta = _cuentas.find((c) => c.id === devuelta.cuentaId);
+  const nuevas = State.carrito.slice();
+  if (!nuevas.length) return toast("Agregá las prendas que se lleva el cliente");
+
+  const credito = devuelta.precioProducto || 0;
+  const totalNuevas = nuevas.reduce((a, l) => a + precioLinea(l), 0);
+  const diferencia = totalNuevas - credito; // + paga el cliente / − queda a favor
+  const falta = diferencia > 0.5;
+  const aFavor = diferencia < -0.5;
+  const nombreCuenta = cuenta ? `${cuenta.nombre} ${cuenta.apellido || ""}`.trim() : "La cuenta";
+
+  // El recargo por vencimiento no se acredita (es un castigo por demorarse en
+  // pagar, no algo que la prenda valga al devolverla), pero si estaba vencida
+  // conviene decirlo: el cliente debe más de lo que se le acredita.
+  const estado = itemsConEstadoPago(devuelta.cuentaId).find((i) => i.id === item.id);
+  const recargoVencida = estado && !estado.pagada ? Math.max(0, estado.precioActual - credito) : 0;
+
+  const card = (img, titulo, sub, precio, extra) => `
+    <div class="swap-card">
+      <img src="${img}" onerror="this.style.opacity=0.3">
+      <div class="sc-info">
+        <strong>${escAttr(titulo)}</strong>
+        <span class="sc-cod">${escAttr(sub)}</span>
+        <span class="sc-price">${formatPrecio(precio)}</span>
+        ${extra || ""}
+      </div>
+    </div>`;
+
+  const cardDevuelta = card(
+    imgPrenda(devuelta.codigo, categoriaDeStock(devuelta.codigo)),
+    devuelta.marca || devuelta.codigo,
+    `${devuelta.codigo} · ${talleLegiblePorCodigo(devuelta.talle, devuelta.codigo)}/${devuelta.color}`,
+    credito,
+    recargoVencida > 0.5
+      ? `<span class="sc-desc-persiste"><i class="ti ti-alert-triangle"></i> Vencida: se acredita el precio base, sin el +${Math.round(CONFIG.RECARGO_TARJETA * 100)}%</span>`
+      : ""
+  );
+
+  const cardsNuevas = nuevas.map((l) => card(
+    imgPrenda(l.codigo, categoriaDeStock(l.codigo)),
+    l.marca || l.codigo,
+    `${l.codigo} · ${talleLegiblePorCodigo(l.talle, l.codigo)}/${l.color} · x${l.cantidad}`,
+    precioLinea(l)
+  )).join("");
+
+  // ---- destinos posibles para la diferencia ----
+  const opciones = [];
+  if (falta) {
+    opciones.push({
+      id: "cuenta",
+      titulo: "Sumarlo a la cuenta",
+      detalle: `${nombreCuenta} pasa a deber ${formatPrecio(diferencia)} más.`,
+    });
+    opciones.push({
+      id: "pagar",
+      titulo: "Cobrar la diferencia ahora",
+      detalle: `Entran ${formatPrecio(diferencia)} hoy y la deuda queda igual que antes. Para cuando la prenda fue un regalo.`,
+    });
+  } else if (aFavor) {
+    opciones.push({
+      id: "cuenta",
+      titulo: "Bajarle la deuda",
+      detalle: `${nombreCuenta} pasa a deber ${formatPrecio(-diferencia)} menos.`,
+    });
+    opciones.push({
+      id: "voucher",
+      titulo: "Dar un voucher",
+      detalle: `Voucher de ${formatPrecio(-diferencia)} y la deuda queda igual que antes.`,
+    });
+  } else {
+    opciones.push({ id: "cuenta", titulo: "Cambio parejo", detalle: "No hay diferencia: la deuda no se mueve." });
+  }
+
+  const opcionesHTML = opciones.map((o, n) => `
+    <label class="ccx-opt${n === 0 ? " activa" : ""}" data-modo="${o.id}">
+      <input type="radio" name="ccxModo" value="${o.id}"${n === 0 ? " checked" : ""}>
+      <span class="ccx-opt-txt"><strong>${o.titulo}</strong><span>${o.detalle}</span></span>
+    </label>`).join("");
+
+  document.getElementById("modalRoot").innerHTML = `
+    <div class="modal-overlay" id="ov"></div>
+    <div class="modal swap-modal">
+      <h2>Cambio de prenda · cuenta corriente</h2>
+      <p class="ccx-sub">${escAttr(nombreCuenta)}</p>
+
+      <div class="swap-cols">
+        <div class="swap-side">
+          <h3>Trae</h3>
+          <div class="swap-list">${cardDevuelta}</div>
+        </div>
+        <div class="swap-arrow"><i class="ti ti-arrows-exchange"></i></div>
+        <div class="swap-side">
+          <h3>Se lleva (${nuevas.length})</h3>
+          <div class="swap-list">${cardsNuevas}</div>
+        </div>
+      </div>
+
+      <div class="swap-diff">
+        ${falta
+          ? `<div class="modal-total"><span>Falta pagar</span><span class="pay">${formatPrecio(diferencia)}</span></div>`
+          : aFavor
+            ? `<div class="modal-total"><span>A favor</span><span class="credit">${formatPrecio(-diferencia)}</span></div>`
+            : `<div class="modal-total"><span>Diferencia</span><span>$0</span></div>`}
+      </div>
+
+      <div class="ccx-opts">${opcionesHTML}</div>
+      <div id="ccxPago"></div>
+
+      <div class="modal-actions">
+        <button class="btn-ghost" id="ccxCancel">Cancelar</button>
+        <button class="btn-primary" id="ccxOk">Confirmar cambio</button>
+      </div>
+    </div>`;
+
+  // el método de pago solo aplica si se cobra la diferencia ahora
+  function pintarPago() {
+    const cont = document.getElementById("ccxPago");
+    if (!cont) return;
+    const modo = (document.querySelector('input[name="ccxModo"]:checked') || {}).value;
+    if (modo !== "pagar") { cont.innerHTML = ""; return; }
+    cont.innerHTML = `
+      <p class="ccx-metodo-lbl">¿Cómo paga la diferencia?</p>
+      <div class="ccx-metodos">
+        ${MEDIOS_PAGO.map((m, n) => `<button class="pay-btn${n === 0 ? " activo" : ""}" data-metodo="${m}">${m}</button>`).join("")}
+      </div>
+      <p class="ccx-total" id="ccxTotal"></p>`;
+    const refrescar = () => {
+      const el = document.querySelector(".ccx-metodos .pay-btn.activo");
+      const metodo = el ? el.dataset.metodo : MEDIOS_PAGO[0];
+      const conRecargo = MEDIOS_CON_RECARGO.includes(metodo);
+      const cobra = diferencia * (conRecargo ? (1 + CONFIG.RECARGO_TARJETA) : 1);
+      document.getElementById("ccxTotal").textContent = conRecargo
+        ? `Cobrás ${formatPrecio(cobra)} (${formatPrecio(diferencia)} + ${Math.round(CONFIG.RECARGO_TARJETA * 100)}% de recargo)`
+        : `Cobrás ${formatPrecio(cobra)}`;
+    };
+    cont.querySelectorAll(".pay-btn").forEach((b) => {
+      b.onclick = () => {
+        cont.querySelectorAll(".pay-btn").forEach((x) => x.classList.remove("activo"));
+        b.classList.add("activo");
+        refrescar();
+      };
+    });
+    refrescar();
+  }
+
+  document.querySelectorAll('input[name="ccxModo"]').forEach((r) => {
+    r.onchange = () => {
+      document.querySelectorAll(".ccx-opt").forEach((l) => l.classList.toggle("activa", l.dataset.modo === r.value));
+      pintarPago();
+    };
+  });
+  pintarPago();
+
+  document.getElementById("ov").onclick = cerrarModal;
+  document.getElementById("ccxCancel").onclick = cerrarModal;
+
+  unaVez(document.getElementById("ccxOk"), async () => {
+    const modo = (document.querySelector('input[name="ccxModo"]:checked') || {}).value || "cuenta";
+    const metodoEl = document.querySelector(".ccx-metodos .pay-btn.activo");
+    const metodo = metodoEl ? metodoEl.dataset.metodo : "Efectivo";
+    const cobrado = modo === "pagar"
+      ? diferencia * (MEDIOS_CON_RECARGO.includes(metodo) ? (1 + CONFIG.RECARGO_TARJETA) : 1)
+      : 0;
+
+    let voucher = null;
+    if (modo === "voucher") {
+      const vence = new Date(); vence.setDate(vence.getDate() + CONFIG.DIAS_VENCIMIENTO_VOUCHER);
+      voucher = {
+        id: "VCH-" + Date.now(), tipo: "monto", fecha: new Date().toISOString(),
+        vencimiento: fechaLocalISO(vence), monto: -diferencia,
+        nombre: cuenta ? nombreCuenta : "",
+        telefono: cuenta ? cuenta.telefono || "" : "",
+        origen: `Cambio de ${devuelta.codigo}`, avisado: false, usado: false,
+      };
+    }
+
+    const res = await API.registrarCambioItemCuenta({
+      item: Object.assign({}, item, { cuentaId: devuelta.cuentaId }),
+      lineasNuevas: nuevas,
+      modo,
+      diferencia,
+      cobrado,
+      metodoPago: metodo,
+      voucher,
+    });
+
+    if (!res.ok) {
+      if (res.sinStock) {
+        toast(res.error, 8000);
+        const rs = await API.getStock();
+        if (rs.ok) State.stock = consolidarStock(rs.stock);
+        return;
+      }
+      return toast((res.parcial ? "El cambio quedó a medias: " : "No se pudo hacer el cambio: ") + (res.error || ""), 9000);
+    }
+
+    // reflejar el stock en memoria: sale lo nuevo, vuelve lo viejo
+    nuevas.forEach((l) => {
+      const v = State.stock.find((s) => s.codigo === l.codigo && s.talle === l.talle && s.color === l.color);
+      if (v) v.cantidad -= l.cantidad;
+    });
+    const dev = State.stock.find((s) => s.codigo === item.codigo && s.talle === item.talle && s.color === item.color);
+    if (dev) dev.cantidad += item.cantidad || 1;
+
+    State.carrito = [];
+    State.descuentoCarrito = 0;
+    State.cambioEnCurso = null;
+    Carritos.sync();
+    actualizarBadge();
+    renderCartFab();
+    renderBarraCambio();
+    cerrarModal();
+    toast(voucher ? `Cambio hecho · Voucher de ${formatPrecio(voucher.monto)}` : "Cambio realizado");
+    Router.ir("cuentas");
+  }, "Cambiando...");
 }
