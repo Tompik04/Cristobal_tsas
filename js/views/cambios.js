@@ -681,16 +681,41 @@ async function abrirPagoDiferencia(ventas, diferencia) {
     paySimple.style.display = "none"; payDividido.style.display = "";
     recalcular();
   };
+  // ---- factura ----
+  // Antes este popup no la pedia: un cambio cobrado con tarjeta no generaba la
+  // fila en `facturas` y, como la pestana Facturas lee esa tabla, la operacion
+  // no aparecia en ningun lado. Mismo panel que usa la venta (js/factura.js).
+  function metodosEnUso() {
+    return modoDividido ? [selM1.value, selM2.value] : [metodo1];
+  }
+  function chequearFactura() {
+    const usados = metodosEnUso().filter(Boolean);
+    const conTarjeta = usados.find((m) => m === "Débito" || m === "Crédito");
+    const conTransfer = usados.find((m) => m === "Transferencia");
+    if (conTarjeta) return PanelFactura.abrir(conTarjeta, {
+      alCerrar: () => {
+        if (PanelFactura.exigeFactura(metodosEnUso())) {
+          toast("La factura es obligatoria para débito y crédito");
+          return false;
+        }
+        return true;
+      },
+    });
+    if (conTransfer) return PanelFactura.abrir(conTransfer, {});
+    PanelFactura.cerrar();
+  }
+
   document.querySelectorAll("[data-m1]").forEach((b) => {
     b.onclick = () => {
       document.querySelectorAll(".pay-opt").forEach((x) => x.classList.remove("selected"));
       b.classList.add("selected");
       metodo1 = b.dataset.m1;
+      chequearFactura();
       recalcular();
     };
   });
   [selM1, selM2, montoM1].forEach((el) => el.addEventListener("input", recalcular));
-  [selM1, selM2].forEach((el) => el.addEventListener("change", recalcular));
+  [selM1, selM2].forEach((el) => el.addEventListener("change", () => { chequearFactura(); recalcular(); }));
   document.getElementById("pagaCon").addEventListener("input", () => recalcular());
   selVoucher.addEventListener("change", () => {
     voucherSel = vouchersDisp.find((v) => v.id === selVoucher.value) || null;
@@ -700,6 +725,12 @@ async function abrirPagoDiferencia(ventas, diferencia) {
   btn.onclick = () => {
     const { recargo, baseConDesc } = recalcular();
     const totalCobrar = baseConDesc + recargo;
+
+    const datosFac = PanelFactura.leer();
+    if (PanelFactura.exigeFactura(metodosEnUso()) && !PanelFactura.incompleto()) {
+      const falta = PanelFactura.queFalta(datosFac);
+      if (falta) return toast(falta);
+    }
     let partes;
     if (totalCobrar <= 0) {
       // el voucher cubrió todo, no entra plata
@@ -736,6 +767,7 @@ async function abrirPagoDiferencia(ventas, diferencia) {
       diferencia: base, voucher: 0, metodoPago: metodoTxt, pagos: partes,
       voucherUsado: voucherSel ? voucherSel.id : null,
       sobranteVoucher,
+      factura: datosFac, facturaMonto: totalCobrar, facturaMetodo: metodoTxt,
     });
   };
 }
@@ -773,6 +805,16 @@ async function confirmarIntercambio(ventas, info) {
   });
 
   if (res.ok) {
+    // la factura va despues, enganchada a la venta nueva que genero el cambio
+    if (info.factura && res.idVenta) {
+      const rf = await PanelFactura.guardar(info.factura, {
+        ventaId: res.idVenta,
+        monto: info.facturaMonto,
+        metodoPago: info.facturaMetodo,
+        fecha: _fechaCambio || new Date().toISOString(),
+      });
+      if (!rf.ok) toast("El cambio se registró, pero falló la factura. Cargala a mano.", 8000);
+    }
     // descontar stock de las prendas nuevas
     State.carrito.forEach((l) => {
       const v = State.stock.find((s) => s.codigo === l.codigo && s.talle === l.talle && s.color === l.color);
@@ -788,6 +830,7 @@ async function confirmarIntercambio(ventas, info) {
     State.carrito = [];
     State.descuentoCarrito = 0;
     State.cambioEnCurso = null; // el cambio terminó: se baja la barra
+    PanelFactura.cerrar();
     Carritos.sync();
     actualizarBadge();
     renderCartFab();

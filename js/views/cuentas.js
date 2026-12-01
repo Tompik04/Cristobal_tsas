@@ -1245,16 +1245,46 @@ async function abrirIntercambioCuenta(devuelta) {
       b.onclick = () => {
         cont.querySelectorAll(".pay-btn").forEach((x) => x.classList.remove("activo"));
         b.classList.add("activo");
+        chequearFactura();
         refrescar();
       };
     });
+    chequearFactura();
     refrescar();
+  }
+
+  // Si la diferencia se cobra con tarjeta hay que facturarla, igual que una
+  // venta. Mismo panel compartido (js/factura.js).
+  function metodoElegido() {
+    const el = document.querySelector(".ccx-metodos .pay-btn.activo");
+    return el ? el.dataset.metodo : MEDIOS_PAGO[0];
+  }
+  function cobraAhora() {
+    return (document.querySelector('input[name="ccxModo"]:checked') || {}).value === "pagar";
+  }
+  function chequearFactura() {
+    if (!cobraAhora()) return PanelFactura.cerrar();
+    const m = metodoElegido();
+    if (m === "Débito" || m === "Crédito") {
+      return PanelFactura.abrir(m, {
+        alCerrar: () => {
+          if (cobraAhora() && PanelFactura.exigeFactura([metodoElegido()])) {
+            toast("La factura es obligatoria para débito y crédito");
+            return false;
+          }
+          return true;
+        },
+      });
+    }
+    if (m === "Transferencia") return PanelFactura.abrir(m, {});
+    PanelFactura.cerrar();
   }
 
   document.querySelectorAll('input[name="ccxModo"]').forEach((r) => {
     r.onchange = () => {
       document.querySelectorAll(".ccx-opt").forEach((l) => l.classList.toggle("activa", l.dataset.modo === r.value));
       pintarPago();
+      chequearFactura();
     };
   });
   pintarPago();
@@ -1269,6 +1299,12 @@ async function abrirIntercambioCuenta(devuelta) {
     const cobrado = modo === "pagar"
       ? diferencia * (MEDIOS_CON_RECARGO.includes(metodo) ? (1 + CONFIG.RECARGO_TARJETA) : 1)
       : 0;
+
+    const datosFac = PanelFactura.leer();
+    if (modo === "pagar" && PanelFactura.exigeFactura([metodo]) && !PanelFactura.incompleto()) {
+      const falta = PanelFactura.queFalta(datosFac);
+      if (falta) return toast(falta);
+    }
 
     let voucher = null;
     if (modo === "voucher") {
@@ -1302,6 +1338,18 @@ async function abrirIntercambioCuenta(devuelta) {
       return toast((res.parcial ? "El cambio quedó a medias: " : "No se pudo hacer el cambio: ") + (res.error || ""), 9000);
     }
 
+    // la factura va enganchada al cobro de la diferencia (no hay venta: la
+    // prenda sigue siendo un item de la cuenta)
+    if (datosFac && modo === "pagar" && cobrado > 0) {
+      const rf = await PanelFactura.guardar(datosFac, {
+        ventaId: res.idPago || item.id,
+        monto: cobrado,
+        metodoPago: metodo,
+        fecha: new Date().toISOString(),
+      });
+      if (!rf.ok) toast("El cambio se registró, pero falló la factura. Cargala a mano.", 8000);
+    }
+
     // reflejar el stock en memoria: sale lo nuevo, vuelve lo viejo
     nuevas.forEach((l) => {
       const v = State.stock.find((s) => s.codigo === l.codigo && s.talle === l.talle && s.color === l.color);
@@ -1313,6 +1361,7 @@ async function abrirIntercambioCuenta(devuelta) {
     State.carrito = [];
     State.descuentoCarrito = 0;
     State.cambioEnCurso = null;
+    PanelFactura.cerrar();
     Carritos.sync();
     actualizarBadge();
     renderCartFab();

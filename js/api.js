@@ -697,6 +697,9 @@ const API = {
       }
       // ids de todas las devueltas, para poder deshacer el cambio entero al restaurar
       const cambioDeIds = devueltas.map((v) => v.id).join(",");
+      // id de la venta nueva: lo necesita la factura, que se graba despues y
+      // tiene que quedar enganchada a esta operacion
+      let idVentaNueva = null;
       if (p.lineasNuevas && p.lineasNuevas.length) {
         // construir el objeto de pago con desglose (para que entre bien en la caja)
         let pago;
@@ -709,7 +712,7 @@ const API = {
         // El ingreso del día del cambio es SOLO la diferencia que pagó el cliente,
         // no el precio total de la prenda nueva (lo anterior ya se cobró el día de la venta original).
         const cobradoHoy = (p.diferencia && p.diferencia > 0) ? p.diferencia : 0;
-        await this.registrarVenta(p.lineasNuevas, pago, {
+        const rv = await this.registrarVenta(p.lineasNuevas, pago, {
           fechaVenta: fechaCambio,
           inicioCambio: fechaCambio.slice(0, 10),
           precioFinal: cobradoHoy,
@@ -717,11 +720,12 @@ const API = {
           // vínculo con las ventas originales (una o varias), para poder deshacer el cambio
           cambioDe: cambioDeIds || (p.ventaDevuelta ? p.ventaDevuelta.id : null),
         });
+        if (rv && rv.ok) idVentaNueva = rv.idVenta;
       }
       if (p.voucher) await this.crearVoucher(p.voucher);
       if (p.voucherUsado) await this.usarVoucher(p.voucherUsado);
       if (p.sobranteVoucher) await this.crearVoucher(p.sobranteVoucher);
-      return { ok: true, idIntercambio: "I-" + Date.now() };
+      return { ok: true, idIntercambio: "I-" + Date.now(), idVenta: idVentaNueva };
     } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
@@ -1221,11 +1225,13 @@ const API = {
 
       // 5) la diferencia cobrada: baja la deuda lo mismo que la subio el cambio,
       //    asi la cuenta queda como estaba y la plata cuenta como ingreso del dia
+      let idPago = null;
       if (p.modo === "pagar" && p.cobrado > 0) {
         const rp = await this.registrarPagoCuenta(
           item.cuentaId, p.cobrado, p.metodoPago || "Efectivo", p.diferencia, fecha
         );
         if (!rp.ok) return { ok: false, error: rp.error, parcial: true };
+        idPago = rp.idPago || null;
       }
 
       // 6) voucher por la diferencia a favor
@@ -1234,7 +1240,7 @@ const API = {
         if (!rv || !rv.ok) return { ok: false, error: "No se pudo crear el voucher", parcial: true };
       }
 
-      return { ok: true };
+      return { ok: true, idPago };
     } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 
@@ -1252,12 +1258,14 @@ const API = {
   async registrarPagoCuenta(cuentaId, monto, metodoPago, salda, fecha) {
     if (CONFIG.MODO_PRUEBA) return { ok: true };
     try {
+      const id = "CP-" + Date.now();
       await SB.insert("cuenta_pagos", [{
-        id: "CP-" + Date.now(), cuenta_id: cuentaId, monto, metodo_pago: metodoPago,
+        id, cuenta_id: cuentaId, monto, metodo_pago: metodoPago,
         salda: salda != null ? salda : monto,
         fecha: fecha || new Date().toISOString(),
       }]);
-      return { ok: true };
+      // el id vuelve para poder enganchar la factura a este cobro
+      return { ok: true, idPago: id };
     } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
   // eliminar un pago (revierte: la deuda vuelve a subir)

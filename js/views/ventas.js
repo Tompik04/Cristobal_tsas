@@ -550,8 +550,6 @@ function abrirPopupVenta(lineas, opts) {
   let ajusActivo = false;
   let ajusMontoFinal = null; // monto final a cobrar (antes de recargo y voucher)
   // estado del panel de factura
-  let facturaAbierta = false;
-  let bancosDisponibles = [];
   // estado de la seña
   let senaActiva = false;
 
@@ -1118,162 +1116,27 @@ function abrirPopupVenta(lineas, opts) {
     recalcular();
   };
 
-  // ===== BORRADOR DE FACTURA =====
-  // Los datos de facturacion se tipean a mano y son varios. Si la venta falla y
-  // hay que recargar, volver a cargarlos es un garron (el carrito ya se
-  // conservaba, la factura no). Se guardan en localStorage igual que el carrito.
-  const CLAVE_FAC = "cristobal_factura_borrador";
-  const CAMPOS_FAC = ["facNumero", "facNombre", "facDni", "facTel", "facTarjeta", "facBanco", "facCuotas"];
-  // un borrador viejo no sirve y confunde: es de otro cliente
-  const FAC_VIGENCIA_MS = 12 * 60 * 60 * 1000;
-
-  function guardarBorradorFactura() {
-    try {
-      const datos = {};
-      CAMPOS_FAC.forEach((id) => {
-        const el = document.getElementById(id);
-        if (el) datos[id] = el.value;
-      });
-      const algo = Object.keys(datos).some((k) => String(datos[k] || "").trim() !== "");
-      if (!algo) return;
-      localStorage.setItem(CLAVE_FAC, JSON.stringify({ datos, guardado: Date.now() }));
-    } catch (e) { /* localStorage lleno o bloqueado: no es critico */ }
+  // ===== PANEL DE FACTURA =====
+  // Vive en js/factura.js porque lo comparten Ventas, Cambios y el cambio de
+  // prenda de cuenta corriente. Acá solo se decide CUÁNDO se abre y cuándo no
+  // se puede cerrar.
+  function metodosEnUso() {
+    return modoDividido ? [selM1.value, selM2.value] : [metodo1];
   }
-
-  function leerBorradorFactura() {
-    try {
-      const raw = localStorage.getItem(CLAVE_FAC);
-      if (!raw) return null;
-      const d = JSON.parse(raw);
-      if (!d || !d.datos) return null;
-      if (Date.now() - (d.guardado || 0) > FAC_VIGENCIA_MS) { borrarBorradorFactura(); return null; }
-      return d.datos;
-    } catch (e) { return null; }
-  }
-
-  function borrarBorradorFactura() {
-    try { localStorage.removeItem(CLAVE_FAC); } catch (e) { /* ignore */ }
-  }
-
-  // ===== PANEL DE FACTURA (lateral, tipo papel) =====
-  async function abrirPanelFactura(metodo) {
-    if (facturaAbierta) {
-      // ya está abierto: solo actualizar el método
-      const mp = document.getElementById("facMetodo");
-      if (mp) mp.textContent = metodo;
-      // los campos de tarjeta solo aplican a débito/crédito
-      const zonaTarjeta = document.getElementById("facZonaTarjeta");
-      if (zonaTarjeta) zonaTarjeta.style.display = (metodo === "Transferencia") ? "none" : "block";
-      return;
-    }
-    facturaAbierta = true;
-
-    // cargar bancos y el próximo número de factura
-    const [resB, resN] = await Promise.all([API.getBancos(), API.siguienteNumeroFactura()]);
-    bancosDisponibles = resB.ok ? resB.bancos : [];
-    const numero = resN.numero || "0001";
-
-    const panel = document.createElement("aside");
-    panel.className = "factura-panel";
-    panel.id = "facturaPanel";
-    panel.innerHTML = `
-      <div class="factura-head">
-        <h3>Factura</h3>
-        <button class="factura-close" id="facCerrar" title="Cerrar"><i class="ti ti-x"></i></button>
-      </div>
-      <div class="factura-body">
-        <div class="fac-row">
-          <label>N° Factura</label>
-          <input type="text" id="facNumero" value="${numero}">
-        </div>
-        <div class="fac-row">
-          <label>Nombre y apellido</label>
-          <input type="text" id="facNombre" placeholder="Nombre del cliente">
-        </div>
-        <div class="fac-row">
-          <label>DNI</label>
-          <input type="text" id="facDni" placeholder="DNI">
-        </div>
-        <div class="fac-row">
-          <label>Teléfono</label>
-          <input type="text" id="facTel" placeholder="Teléfono">
-        </div>
-        <div id="facZonaTarjeta" style="display:${metodo === "Transferencia" ? "none" : "block"}">
-          <div class="fac-row">
-            <label>Tipo de tarjeta</label>
-            <input type="text" id="facTarjeta" list="listaTarjetas" placeholder="Visa, Mastercard...">
-            <datalist id="listaTarjetas">
-              <option value="Visa"><option value="Mastercard"><option value="American Express">
-              <option value="Cabal"><option value="Naranja"><option value="Maestro">
-            </datalist>
-          </div>
-          <div class="fac-row">
-            <label>Banco</label>
-            <input type="text" id="facBanco" list="listaBancos" placeholder="Escribí o elegí un banco">
-            <datalist id="listaBancos">${bancosDisponibles.map((b) => `<option value="${escAttr(b)}">`).join("")}</datalist>
-          </div>
-          <div class="fac-row">
-            <label>Cantidad de cuotas</label>
-            <input type="number" id="facCuotas" min="1" value="1">
-          </div>
-        </div>
-        <p class="fac-metodo">Pago: <strong id="facMetodo">${metodo}</strong></p>
-        <label class="fac-incompleto">
-          <input type="checkbox" id="facIncompleto">
-          <span>Agregar incompleto (faltan datos, los completo después)</span>
-        </label>
-      </div>`;
-    document.getElementById("modalRoot").appendChild(panel);
-    requestAnimationFrame(() => panel.classList.add("abierto"));
-
-    // recuperar lo que se habia tipeado antes de un recargo de pagina
-    const borrador = leerBorradorFactura();
-    if (borrador) {
-      let repuestos = 0;
-      CAMPOS_FAC.forEach((id) => {
-        const el = document.getElementById(id);
-        if (el && String(borrador[id] || "").trim() !== "") { el.value = borrador[id]; repuestos++; }
-      });
-      if (repuestos) toast("Datos de factura recuperados");
-    }
-    // guardar en cada tecla, para que no dependa de confirmar nada
-    CAMPOS_FAC.forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) el.addEventListener("input", guardarBorradorFactura);
+  function abrirPanelFactura(metodo) {
+    return PanelFactura.abrir(metodo, {
+      alCerrar: () => {
+        // la factura es obligatoria si se cobra con débito/crédito
+        if (PanelFactura.exigeFactura(metodosEnUso())) {
+          toast("La factura es obligatoria para débito y crédito");
+          return false;
+        }
+        return true;
+      },
     });
-
-    document.getElementById("facCerrar").onclick = () => {
-      // la factura es obligatoria si se cobra con débito/crédito (en simple o dividido)
-      const usados = modoDividido ? [selM1.value, selM2.value] : [metodo1];
-      if (usados.some((m) => m === "Débito" || m === "Crédito")) {
-        toast("La factura es obligatoria para débito y crédito");
-        return;
-      }
-      cerrarPanelFactura();
-    };
   }
-
-  function cerrarPanelFactura() {
-    const p = document.getElementById("facturaPanel");
-    if (p) p.remove();
-    facturaAbierta = false;
-    // cerrarlo a mano es decir "esta factura no va": el borrador ya no sirve
-    borrarBorradorFactura();
-  }
-
-  // lee los datos del panel de factura (o null si no está abierto)
-  function leerFactura() {
-    if (!facturaAbierta) return null;
-    return {
-      numero: (document.getElementById("facNumero") || {}).value || "",
-      nombre: (document.getElementById("facNombre") || {}).value || "",
-      dni: (document.getElementById("facDni") || {}).value || "",
-      telefono: (document.getElementById("facTel") || {}).value || "",
-      tipoTarjeta: (document.getElementById("facTarjeta") || {}).value || "",
-      banco: (document.getElementById("facBanco") || {}).value || "",
-      cuotas: Number((document.getElementById("facCuotas") || {}).value) || 1,
-    };
-  }
+  function cerrarPanelFactura() { PanelFactura.cerrar(); }
+  function leerFactura() { return PanelFactura.leer(); }
 
   // --- seña (reservar prendas y pagar en cuotas) ---
   const senaCheck = document.getElementById("senaCheck");
@@ -1412,15 +1275,11 @@ function abrirPopupVenta(lineas, opts) {
     }
 
     // la factura es obligatoria para débito y crédito
-    const metodosUsados = modoDividido ? [selM1.value, selM2.value] : [metodo1];
-    const necesitaFactura = metodosUsados.some((m) => m === "Débito" || m === "Crédito");
+    const metodosUsados = metodosEnUso();
     const datosFac = leerFactura();
-    const incompleta = !!(document.getElementById("facIncompleto") || {}).checked;
-    if (necesitaFactura && !incompleta) {
-      if (!datosFac) return toast("Falta completar la factura (obligatoria en débito/crédito)");
-      if (!datosFac.numero) return toast("Falta el número de factura");
-      if (!datosFac.nombre) return toast("Falta el nombre del cliente");
-      if (!datosFac.dni) return toast("Falta el DNI");
+    if (PanelFactura.exigeFactura(metodosUsados) && !PanelFactura.incompleto()) {
+      const falta = PanelFactura.queFalta(datosFac);
+      if (falta) return toast(falta);
     }
 
     registrando = true;
@@ -1485,25 +1344,13 @@ function abrirPopupVenta(lineas, opts) {
         fallos.push("descontar stock de " + res.stockAvisos.join(", "));
       }
       // guardar la factura si el panel estaba abierto (aunque le falten datos)
-      if (datosFac) {
-        const rf = await API.crearFactura({
-          numero: datosFac.numero || "",
-          ventaId: res.idVenta,
-          nombre: datosFac.nombre, dni: datosFac.dni, telefono: datosFac.telefono,
-          tipoTarjeta: datosFac.tipoTarjeta, banco: datosFac.banco, cuotas: datosFac.cuotas,
-          monto: precioFinal,
-          metodoPago: modoDividido ? `${selM1.value} + ${selM2.value}` : metodo1,
-          fecha: fechaVenta ? new Date(fechaVenta).toISOString() : new Date().toISOString(),
-        });
-        if (!rf || !rf.ok) fallos.push("la factura");
-        // si el banco es nuevo, guardarlo para próximas facturas (retroalimentación).
-        // Único caso donde NO se chequea el resultado a propósito: solo alimenta el
-        // autocompletado. Si falla, la factura ya quedó bien y el banco se vuelve a
-        // tipear la próxima vez; no vale la pena molestar con un cartel.
-        if (datosFac.banco && !bancosDisponibles.includes(datosFac.banco)) {
-          await API.agregarBanco(datosFac.banco);
-        }
-      }
+      const rf = await PanelFactura.guardar(datosFac, {
+        ventaId: res.idVenta,
+        monto: precioFinal,
+        metodoPago: modoDividido ? `${selM1.value} + ${selM2.value}` : metodo1,
+        fecha: fechaVenta ? new Date(fechaVenta).toISOString() : new Date().toISOString(),
+      });
+      if (!rf.ok) fallos.push("la factura");
       // marcar voucher usado y generar sobrante si corresponde
       if (voucherSel) {
         const ru = await API.usarVoucher(voucherSel.id);
@@ -1529,7 +1376,7 @@ function abrirPopupVenta(lineas, opts) {
         State.descuentoCarrito = 0;
         Carritos.sync();
       }
-      borrarBorradorFactura(); // la venta salio: el borrador ya cumplio
+      PanelFactura.borrarBorrador(); // la venta salió: el borrador ya cumplió
       cerrarModal();
       actualizarBadge();
       if (fallos.length) {
