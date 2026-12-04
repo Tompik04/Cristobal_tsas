@@ -418,6 +418,16 @@ function abrirCarrito() {
         ${State.carrito.length ? `<button class="drawer-clear" id="vaciarCarrito"><i class="ti ti-trash"></i> Vaciar</button>` : ""}
       </div>
       <div class="drawer-items">${items}</div>
+      ${enModoCuenta ? `
+      <div class="cta-desc">
+        <label for="ctaDesc">Descuento</label>
+        <div class="cta-desc-campo">
+          <input type="number" id="ctaDesc" class="sinput" min="0" max="100" step="1" placeholder="0" value="${State.descuentoCuenta || ""}">
+          <span>%</span>
+        </div>
+        <span class="cta-desc-hint">Para conocidos y familia</span>
+      </div>
+      <div class="modal-line" id="ctaDescLine" style="display:none"><span>Descuento</span><strong id="ctaDescVal">$0</strong></div>` : ""}
       <div class="modal-total"><span>Total</span><span id="carritoTotal">${formatPrecio(total)}</span></div>
       <div class="modal-actions">
         <button class="btn-ghost" id="cerrar">Seguir</button>
@@ -463,10 +473,46 @@ function abrirCarrito() {
     cerrarModal();
     abrirPopupVenta(State.carrito.slice(), { descuentoCarrito: State.descuentoCarrito || 0, esCarrito: true });
   };
+  // ---- descuento al cargar prendas a una cuenta ----
+  // El descuento de conocidos y familia no existía en este flujo: la oferta que
+  // se eligiera en la fila se mostraba en el carrito pero NO llegaba a la
+  // cuenta, que guardaba siempre el precio de lista. Acá se aplica de verdad.
+  function descuentoCuentaPct() {
+    const el = document.getElementById("ctaDesc");
+    let d = Number(el ? el.value : 0) || 0;
+    return Math.min(100, Math.max(0, d));
+  }
+  // precio unitario que realmente se le carga a la cuenta: la oferta de la fila
+  // (incluido regalo y precio costo) y encima el descuento de la cuenta
+  function precioUnitarioParaCuenta(l, pct) {
+    const porLinea = precioLinea(l) / (l.cantidad || 1);
+    return porLinea * (1 - pct / 100);
+  }
+  function refrescarTotalCuenta() {
+    const pct = descuentoCuentaPct();
+    State.descuentoCuenta = pct || 0;
+    const bruto = State.carrito.reduce((a, l) => a + precioLinea(l), 0);
+    const neto = State.carrito.reduce((a, l) => a + precioUnitarioParaCuenta(l, pct) * (l.cantidad || 1), 0);
+    const linea = document.getElementById("ctaDescLine");
+    if (linea) {
+      const ahorro = bruto - neto;
+      linea.style.display = ahorro > 0.5 ? "flex" : "none";
+      document.getElementById("ctaDescVal").textContent = "− " + formatPrecio(ahorro);
+    }
+    const tot = document.getElementById("carritoTotal");
+    if (tot) tot.textContent = formatPrecio(neto);
+  }
+  const inpDesc = document.getElementById("ctaDesc");
+  if (inpDesc) { inpDesc.addEventListener("input", refrescarTotalCuenta); refrescarTotalCuenta(); }
+
   const btnCuenta = document.getElementById("aCuenta");
   if (btnCuenta) btnCuenta.onclick = async () => {
     const cuentaId = State.cuentaDestino;
-    const res = await API.agregarItemsCuenta(cuentaId, State.carrito.slice());
+    const pct = descuentoCuentaPct();
+    const lineas = State.carrito.map((l) => Object.assign({}, l, {
+      precio: precioUnitarioParaCuenta(l, pct),
+    }));
+    const res = await API.agregarItemsCuenta(cuentaId, lineas);
     if (res.ok) {
       // descontar stock localmente
       State.carrito.forEach((l) => {
@@ -475,11 +521,12 @@ function abrirCarrito() {
       });
       State.carrito = [];
       State.cuentaDestino = null;
+      State.descuentoCuenta = 0;
       Carritos.sync();
       actualizarBadge();
       renderCartFab();
       cerrarModal();
-      toast("Prendas agregadas a la cuenta");
+      toast(pct > 0 ? `Prendas agregadas con ${pct}% de descuento` : "Prendas agregadas a la cuenta");
       Router.ir("cuentas");
     } else {
       toast("Error al agregar a la cuenta");

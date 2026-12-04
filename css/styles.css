@@ -688,6 +688,15 @@ button { font-family: inherit; }
 .rc-label { font-size: 12px; letter-spacing: 0.08em; color: var(--oak-55); text-transform: uppercase; }
 .rc-val { font-size: 22px; font-weight: 600; }
 /* fila de conteo de prendas (entraron/vendidas/en el local): secundaria, más chica */
+/* descuento al cargar prendas a una cuenta corriente */
+.cta-desc { display: flex; align-items: center; gap: 10px; padding: 10px 0 6px; border-top: 1px solid var(--oak-20); }
+.cta-desc label { font-size: 13px; color: var(--oak-55); letter-spacing: .04em; }
+.cta-desc-campo { display: flex; align-items: center; gap: 5px; }
+.cta-desc-campo input { width: 72px; text-align: center; }
+.cta-desc-campo span { color: var(--oak-55); font-size: 13px; }
+.cta-desc-hint { margin-left: auto; font-size: 11px; color: var(--oak-55); opacity: .75; }
+@media (max-width: 480px) { .cta-desc-hint { display: none; } }
+
 /* ---- Cambio de una prenda de cuenta corriente ---- */
 .ccx-sub { margin: -6px 0 14px; text-align: center; font-size: 13px; color: var(--oak-55); letter-spacing: .04em; }
 .ccx-opts { display: flex; flex-direction: column; gap: 8px; margin: 14px 0 4px; }

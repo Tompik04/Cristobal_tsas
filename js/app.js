@@ -6,6 +6,7 @@ const State = {
   stock: [],          // todo el stock cargado
   carrito: [],        // carrito ACTIVO (líneas). Es un alias del carrito seleccionado en Carritos.
   descuentoCarrito: 0, // % de descuento general aplicado al carrito activo
+  descuentoCuenta: 0, // % de descuento al cargar prendas a una cuenta corriente
   vistaActual: "home",
   dentroCategoria: false, // true cuando estás dentro de una categoría (Ventas/Stock)
   privadoHasta: 0,    // timestamp hasta el cual el modo privado está activo
