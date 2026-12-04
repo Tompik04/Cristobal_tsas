@@ -452,12 +452,19 @@ function abrirDetalleCuenta(cuentaId) {
   const pagosHTML = pagos.length
     ? pagos.map((p) => {
         const salda = p.salda != null ? p.salda : p.monto;
-        const conRecargo = p.monto > salda + 0.5; // pagó con recargo (crédito)
+        const conRecargo = p.monto > salda + 0.5;  // pagó con recargo (crédito)
+        const conDescuento = p.monto < salda - 0.5; // se le hizo descuento al cobrar
+        const pctDesc = conDescuento && salda > 0 ? Math.round((1 - p.monto / salda) * 100) : 0;
+        const detalle = conRecargo
+          ? ` <span class="cc-pago-cobrado">(cobró ${formatPrecio(p.monto)})</span>`
+          : conDescuento
+            ? ` <span class="cc-pago-cobrado">(cobró ${formatPrecio(p.monto)} · ${pctDesc}% desc)</span>`
+            : "";
         return `
         <div class="cc-pago">
           <span>${fmtFecha(p.fecha)} · ${metodoColoreado(p.metodoPago)}</span>
           <div class="cc-pago-der">
-            <span class="cc-pago-monto">− ${formatPrecio(salda)}${conRecargo ? ` <span class="cc-pago-cobrado">(cobró ${formatPrecio(p.monto)})</span>` : ""}</span>
+            <span class="cc-pago-monto">− ${formatPrecio(salda)}${detalle}</span>
             <button class="v-icon danger" data-quitarpago="${p.id}" title="Eliminar pago"><i class="ti ti-x"></i></button>
           </div>
         </div>`;
@@ -695,12 +702,21 @@ function abrirPagoCuenta(cuentaId, deuda) {
         <label>O cuánto paga con recargo</label>
         <input class="sinput" type="number" id="ccPaga" min="0" placeholder="$ con recargo incluido">
       </div>
+      <div class="cta-desc">
+        <label for="ccDesc">Descuento</label>
+        <div class="cta-desc-campo">
+          <input type="number" id="ccDesc" class="sinput" min="0" max="100" step="1" placeholder="0">
+          <span>%</span>
+        </div>
+        <span class="cta-desc-hint">Para conocidos y familia</span>
+      </div>
       <p class="login-sub" style="text-align:center">Método de pago</p>
       <div class="pay-grid">${pagos1}</div>
       <div class="field">
         <label>Fecha del pago</label>
         <input class="sinput" type="datetime-local" id="ccFecha" value="${ahoraLocalInput()}">
       </div>
+      <div class="modal-line" id="ccDescLine" style="display:none"><span>Descuento</span><strong id="ccDescVal">$0</strong></div>
       <div class="modal-line" id="ccRecargoLine" style="display:none"><span>Recargo tarjeta (${Math.round(CONFIG.RECARGO_TARJETA * 100)}%)</span><strong id="ccRecargoVal">$0</strong></div>
       <div class="modal-line"><span>Salda de deuda</span><strong id="ccSaldaVal">$0</strong></div>
       <div class="modal-total"><span>Se cobra al cliente</span><span id="ccCobra">$0</span></div>
@@ -715,6 +731,9 @@ function abrirPagoCuenta(cuentaId, deuda) {
   const inSalda = document.getElementById("ccSalda");
   const inPaga = document.getElementById("ccPaga");
   const pagaWrap = document.getElementById("ccPagaWrap");
+  const inDesc = document.getElementById("ccDesc");
+  const descLine = document.getElementById("ccDescLine");
+  const descVal = document.getElementById("ccDescVal");
   const recargoLine = document.getElementById("ccRecargoLine");
   const recargoVal = document.getElementById("ccRecargoVal");
   const saldaVal = document.getElementById("ccSaldaVal");
@@ -724,15 +743,28 @@ function abrirPagoCuenta(cuentaId, deuda) {
   let saldaFinal = 0, cobradoFinal = 0;
 
   function tieneRecargo() { return metodo && MEDIOS_CON_RECARGO.includes(metodo); }
+  // Descuento de conocidos y familia, aplicado al cobrar. La deuda baja por el
+  // total (salda) pero entra menos plata (monto): es el mismo desdoble que ya
+  // usaba el recargo de tarjeta, al revés. Sirve para las cuentas viejas, donde
+  // las prendas se cargaron a precio de lista y el descuento nunca se aplicó.
+  function descuentoPct() {
+    const d = Number(inDesc ? inDesc.value : 0) || 0;
+    return Math.min(100, Math.max(0, d));
+  }
 
   function recalcular() {
-    const f = tieneRecargo() ? (1 + CONFIG.RECARGO_TARJETA) : 1;
-    // determinar qué input se está usando
+    const pct = descuentoPct();
+    // primero el descuento sobre lo que se salda, después el recargo de tarjeta
+    // sobre lo que queda. Mismo orden que en una venta.
+    const fDesc = 1 - pct / 100;
+    const fRec = tieneRecargo() ? (1 + CONFIG.RECARGO_TARJETA) : 1;
+    const f = fDesc * fRec;
+
     const usaPaga = tieneRecargo() && inPaga.value !== "" && Number(inPaga.value) > 0;
     if (usaPaga) {
-      // ingresó el monto con recargo → calcular cuánto salda
+      // ingresó lo que paga de verdad → calcular cuánto salda
       cobradoFinal = Number(inPaga.value) || 0;
-      saldaFinal = cobradoFinal / f;
+      saldaFinal = f > 0 ? cobradoFinal / f : 0;
       inSalda.disabled = true;
     } else {
       // ingresó cuánto salda → calcular cuánto se cobra
@@ -745,9 +777,15 @@ function abrirPagoCuenta(cuentaId, deuda) {
       inSalda.disabled = false; inPaga.disabled = false;
     }
 
-    const recargo = cobradoFinal - saldaFinal;
-    if (tieneRecargo() && recargo > 0) { recargoLine.style.display = "flex"; recargoVal.textContent = formatPrecio(recargo); }
+    const conDescuento = saldaFinal * fDesc;
+    const ahorro = saldaFinal - conDescuento;
+    if (ahorro > 0.5) { descLine.style.display = "flex"; descVal.textContent = "− " + formatPrecio(ahorro); }
+    else descLine.style.display = "none";
+
+    const recargo = cobradoFinal - conDescuento;
+    if (tieneRecargo() && recargo > 0.5) { recargoLine.style.display = "flex"; recargoVal.textContent = formatPrecio(recargo); }
     else recargoLine.style.display = "none";
+
     saldaVal.textContent = formatPrecio(saldaFinal);
     cobraEl.textContent = formatPrecio(cobradoFinal);
     btn.disabled = !(saldaFinal > 0 && metodo && saldaFinal <= deuda + 0.5);
@@ -766,6 +804,7 @@ function abrirPagoCuenta(cuentaId, deuda) {
   });
   inSalda.addEventListener("input", recalcular);
   inPaga.addEventListener("input", recalcular);
+  if (inDesc) inDesc.addEventListener("input", recalcular);
 
   btn.onclick = async () => {
     if (saldaFinal <= 0) return toast("Ingresá cuánto salda");
@@ -776,7 +815,10 @@ function abrirPagoCuenta(cuentaId, deuda) {
     const fecha = fVal ? new Date(fVal).toISOString() : new Date().toISOString();
     const res = await API.registrarPagoCuenta(cuentaId, Math.round(cobradoFinal), metodo, Math.round(saldaFinal), fecha);
     if (!res || !res.ok) return toast("No se pudo registrar el pago. Revisá la conexión e intentá de nuevo.");
-    toast(`Pago registrado · saldó ${formatPrecio(Math.round(saldaFinal))}`);
+    const pct = descuentoPct();
+    toast(pct > 0
+      ? `Pago registrado · saldó ${formatPrecio(Math.round(saldaFinal))} cobrando ${formatPrecio(Math.round(cobradoFinal))} (${pct}% desc)`
+      : `Pago registrado · saldó ${formatPrecio(Math.round(saldaFinal))}`, pct > 0 ? 5000 : undefined);
     await recargarYReabrir(cuentaId);
   };
 }
