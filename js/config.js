@@ -175,12 +175,12 @@ function metodoColoreado(metodo) {
 }
 
 // Listas fijas para cargar stock
-const TALLES = ["Único", "S", "M", "L", "XL", "XXL", "3XL", "4XL", "5XL", "6XL", "7XL", "36", "38", "40", "42", "44", "46", "48", "50", "52", "54"];
+const TALLES = ["Único", "S", "M", "L", "XL", "XXL", "3XL", "4XL", "5XL", "6XL", "7XL", "36", "38", "40", "42", "44", "46", "48", "50", "52", "54", "56"];
 const COLORES = ["Negro", "Blanco", "Gris", "Beige", "Azul", "Marrón", "Celeste", "Kaki", "Verde", "Rojo", "Bordó", "Amarillo", "Rosa", "Naranja", "Violeta", "Mostaza"];
 
 // Talles según categoría (provisorio, se ajusta más adelante)
-const TALLES_LETRA = ["S", "M", "L", "XL", "XXL", "3XL", "50", "52", "54"];
-const TALLES_NUMERO = ["36", "38", "40", "42", "44", "46", "48", "50", "52", "54"];
+const TALLES_LETRA = ["S", "M", "L", "XL", "XXL", "3XL", "50", "52", "54", "56"];
+const TALLES_NUMERO = ["36", "38", "40", "42", "44", "46", "48", "50", "52", "54", "56"];
 
 // Accesorios: moños, corbatas y gorras son talle único, pero los cintos sí
 // tienen talle. Por eso la lista suma "Único" arriba en vez de reemplazar nada.
