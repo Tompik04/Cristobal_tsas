@@ -237,6 +237,15 @@ function gastoDeDB(r) {
   };
 }
 
+// Una fila = UN pedido de un cliente por algo que no tenemos.
+// `fecha` es date (sin hora): ya viene local, no pasa por fechaLocalISO().
+function pedidoDeDB(r) {
+  return {
+    id: r.id, prenda: r.prenda, talle: r.talle || "", color: r.color || "",
+    cantidad: Number(r.cantidad) || 0, fecha: r.fecha,
+  };
+}
+
 const API = {
   // ---------- LOGIN ----------
   async login(pin) {
@@ -1033,6 +1042,42 @@ const API = {
   async eliminarGasto(id) {
     if (CONFIG.MODO_PRUEBA) return { ok: true };
     try { await SB.remove("gastos", "id=eq." + enc(id)); return { ok: true }; }
+    catch (e) { return { ok: false, error: mensajeDeError(e) }; }
+  },
+
+  // ---------- PRENDAS PEDIDAS QUE NO TENEMOS ----------
+  // Cada pedido es su propia fila, con su fecha. Agrupar es cosa de la vista:
+  // si se guardara un contador unico por prenda, se perderia en que mes se
+  // pidio cada cosa, que es justamente para lo que sirve la seccion.
+  async getPedidos() {
+    if (CONFIG.MODO_PRUEBA) return { ok: true, pedidos: [] };
+    try {
+      const rows = await SB.select("prendas_pedidas", "select=*&order=fecha.desc");
+      return { ok: true, pedidos: rows.map(pedidoDeDB) };
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
+  },
+  async crearPedido(p) {
+    if (CONFIG.MODO_PRUEBA) return { ok: true };
+    try {
+      const filas = await SB.insert("prendas_pedidas", [{
+        id: p.id || ("PD-" + Date.now() + "-" + Math.floor(Math.random() * 1000)),
+        prenda: p.prenda,
+        talle: p.talle || null,
+        color: p.color || null,
+        cantidad: p.cantidad || 1,
+        fecha: p.fecha,
+      }]);
+      return { ok: true, pedido: filas && filas[0] ? pedidoDeDB(filas[0]) : null };
+    } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
+  },
+  async actualizarPedido(id, cambios) {
+    if (CONFIG.MODO_PRUEBA) return { ok: true };
+    try { await SB.update("prendas_pedidas", "id=eq." + enc(id), cambios); return { ok: true }; }
+    catch (e) { return { ok: false, error: mensajeDeError(e) }; }
+  },
+  async eliminarPedido(id) {
+    if (CONFIG.MODO_PRUEBA) return { ok: true };
+    try { await SB.remove("prendas_pedidas", "id=eq." + enc(id)); return { ok: true }; }
     catch (e) { return { ok: false, error: mensajeDeError(e) }; }
   },
 

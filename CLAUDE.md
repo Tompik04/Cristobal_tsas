@@ -45,6 +45,7 @@ Respondeme siempre en español rioplatense, informal y directo.
     caja.js            # conteo manual de billetes en efectivo
     cuentas.js         # cuenta corriente + señas de clientes
     informes.js        # analítica de ventas (sección privada, requiere código)
+    pedidos.js         # prendas que la gente pide y el local no tiene
 ```
 
 No hay `js/supabase.js`: el cliente centralizado es el objeto `SB` dentro de `js/api.js` (fetch directo a la REST API de PostgREST, con `apikey`/`Authorization` desde `CONFIG.SUPABASE_KEY`). No se usa la librería `@supabase/supabase-js`.
@@ -62,6 +63,7 @@ No hay `js/supabase.js`: el cliente centralizado es el objeto `SB` dentro de `js
 - **Caja** — conteo manual de billetes en efectivo por denominación (`js/views/caja.js`).
 - **Gastos** — gastos fijos y variables del local, con checklist mensual de obligatorios/opcionales (`js/views/gastos.js`).
 - **Informes** — analítica de ventas y ganancias, sección privada detrás de un código (`js/views/informes.js`).
+- **Prendas pedidas** — registro de lo que los clientes piden y el local no trae, para decidir qué comprar la próxima temporada (`js/views/pedidos.js`).
 
 ---
 
@@ -90,6 +92,7 @@ Todos los montos son `numeric` (pesos completos, no centavos). `fecha_hora`/`fec
 | `gastos` | `id` (text) | `concepto, monto, fecha, categoria, recurrente` | |
 | `caja` | `denominacion` (int) | `cantidad` | Una fila por denominación (`DENOMINACIONES` en `config.js`). Se actualiza, nunca se insertan filas nuevas. |
 | `config` | `clave` (text) | `valor` (text) | Ver abajo. |
+| `prendas_pedidas` | `id` (text, ej. `PD-1796…`) | `prenda, talle, color, cantidad, fecha, creada` | Una fila por PEDIDO (evento), no por prenda: guardar un contador único perdería en qué temporada se pidió cada cosa. Agrupar es cosa de la vista. `talle`/`color` son NULL si no se especificaron. `fecha` es **date** (ya local, no pasa por `fechaLocalISO`). |
 
 **Relaciones:** las únicas FKs declaradas son `sena_items`/`sena_pagos` → `senas` y `cuenta_items`/`cuenta_pagos` → `cuentas` (todas por `cuenta_id`/`sena_id`). El resto de los vínculos son **texto suelto sin FK ni índice**: `ventas.sena_id`, `ventas.voucher_id`, `ventas.cambio_de`, `ventas.voucher_generado` y `facturas.venta_id`. Nada garantiza que apunten a una fila existente — al borrar hay que limpiar a mano.
 
@@ -100,7 +103,7 @@ Ojo: **el código solo lee `PIN`, `CODIGO_PRIVADO` y `RECARGO_TARJETA`** (en may
 
 **Storage:** un solo bucket, `prendas`, **público**. Las imágenes se suben como `{codigo}_{categoria}.png` (minúsculas, sin acentos ni espacios) con `x-upsert: true`. Nombre viejo `{codigo}.png` sigue funcionando por compatibilidad.
 
-**RLS:** está **habilitado en las 15 tablas**, pero todas las políticas son `FOR ALL` con `USING (true)` y `WITH CHECK (true)` para el rol `anon` o `public`. O sea: RLS prendido pero **completamente abierto**, no filtra nada. Como la app es 100% front-end y la key publishable está hardcodeada en `js/config.js` (que se publica en GitHub Pages), cualquiera que abra el sitio puede leer, modificar y borrar toda la base desde la consola del navegador — incluido el `PIN` y el `CODIGO_PRIVADO` de la tabla `config`. El login por PIN es una barrera de UI, no de seguridad.
+**RLS:** está **habilitado en las 16 tablas**, pero todas las políticas son `FOR ALL` con `USING (true)` y `WITH CHECK (true)` para el rol `anon` o `public`. O sea: RLS prendido pero **completamente abierto**, no filtra nada. Como la app es 100% front-end y la key publishable está hardcodeada en `js/config.js` (que se publica en GitHub Pages), cualquiera que abra el sitio puede leer, modificar y borrar toda la base desde la consola del navegador — incluido el `PIN` y el `CODIGO_PRIVADO` de la tabla `config`. El login por PIN es una barrera de UI, no de seguridad.
 
 No hay migraciones versionadas (`supabase_migrations` vacío): todo cambio de esquema se hizo a mano en el dashboard y no queda registro en el repo.
 

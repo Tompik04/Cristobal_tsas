@@ -149,6 +149,7 @@ const Router = {
     vouchers: renderVouchers,
     historial: renderHistorial,
     gastos: renderGastos,
+    pedidos: renderPedidos,
     caja: renderCaja,
     cuentas: renderCuentas,
     informes: renderInformes,
@@ -332,6 +333,7 @@ function headerHTML(actual) {
       <button class="h-hist" id="hHist" aria-label="Historial" title="Historial de ventas"><i class="ti ti-clock-hour-4"></i></button>
       <button class="h-hist" id="hCaja" aria-label="Caja" title="Caja"><i class="ti ti-cash"></i></button>
       <button class="h-hist" id="hGastos" aria-label="Gastos" title="Gastos del local"><i class="ti ti-receipt-2"></i></button>
+      <button class="h-hist" id="hPedidos" aria-label="Pedidos" title="Prendas que nos piden y no tenemos"><i class="ti ti-hanger-off"></i></button>
     </div>
     <nav class="h-nav">${nav}</nav>
     <div class="h-right">
@@ -349,6 +351,8 @@ function bindHeader() {
   if (caja) caja.onclick = () => Router.ir("caja");
   const gastos = document.getElementById("hGastos");
   if (gastos) gastos.onclick = () => Router.ir("gastos");
+  const pedidos = document.getElementById("hPedidos");
+  if (pedidos) pedidos.onclick = () => Router.ir("pedidos");
   const informes = document.getElementById("hInformes");
   if (informes) informes.onclick = () => Router.ir("informes");
   const facturas = document.getElementById("hFacturas");

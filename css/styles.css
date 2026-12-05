@@ -163,6 +163,7 @@ button { font-family: inherit; }
 .bg-logo.bg-gastos { opacity: 0.03; --bg-logo-color: var(--terracotta); }
 .bg-logo.bg-informes { opacity: 0.03; --bg-logo-color: var(--teal-bright); }
 .bg-logo.bg-facturas { opacity: 0.03; --bg-logo-color: var(--amber); }
+.bg-logo.bg-pedidos { opacity: 0.03; --bg-logo-color: var(--plum); }
 
 /* el contenido va por encima del fondo */
 .app-header { position: relative; z-index: 10; }
@@ -1794,3 +1795,53 @@ input[type="datetime-local"]:hover::-webkit-calendar-picker-indicator {
 }
 .oferta-modo-btn:hover { border-color: var(--gold); color: var(--pale-oak); }
 .oferta-modo-btn.selected { background: rgba(127,196,160,0.15); border-color: var(--gold); color: var(--gold-bright); }
+
+/* ============================================================
+   PRENDAS QUE NOS PIDEN Y NO TENEMOS
+   ============================================================
+   .ped-row reusa .crow, que define 5 columnas para la fila de Cambios.
+   Esta tiene 3 celdas, asi que necesita su propia grilla y va DESPUES
+   de .crow (misma especificidad, gana el ultimo).
+   ============================================================ */
+
+.ped-sub { margin: -0.6rem 0 1.1rem; padding: 0 2.5%; text-align: center;
+  font-size: 13px; color: var(--oak-55); letter-spacing: 0.03em; }
+
+.ped-grupo { display: flex; flex-direction: column; gap: 8px; }
+.ped-grupo + .ped-grupo { margin-top: 10px; }
+.ped-grupo-head { display: flex; align-items: center; gap: 12px; padding: 2px 4px 0; }
+.ped-grupo-nombre { font-size: 15px; letter-spacing: 0.1em; color: var(--pale-oak); }
+.ped-grupo-total { font-size: 12px; letter-spacing: 0.04em; padding: 3px 9px; border-radius: 999px;
+  border: 1px solid var(--oak-25); color: var(--oak-60); white-space: nowrap; }
+.ped-grupo-head .v-icon { width: 30px; height: 30px; margin-left: auto; }
+.ped-grupo-head .v-icon i { font-size: 15px; }
+
+.ped-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: 18px; }
+.ped-row .c-vars strong { font-size: 15px; letter-spacing: 0.03em; }
+.ped-row .c-fecha { font-size: 12px; }
+
+.ped-count { display: flex; flex-direction: column; align-items: center; line-height: 1.1; min-width: 62px; }
+.ped-count strong { font-size: 24px; font-weight: 600; color: var(--oak-60); }
+.ped-count span { font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--oak-55); }
+
+/* cuanto pesa para decidir una compra: 10+ fuerte, 3+ para tener en cuenta */
+.ped-alto strong, .ped-grupo-total.ped-alto { color: var(--gold-bright); }
+.ped-grupo-total.ped-alto { border-color: var(--gold); background: rgba(127,196,160,0.10); }
+.ped-medio strong, .ped-grupo-total.ped-medio { color: var(--amber); }
+.ped-grupo-total.ped-medio { border-color: rgba(224,164,88,0.4); background: rgba(224,164,88,0.08); }
+.ped-bajo strong { color: var(--oak-55); }
+
+.ped-rc-pie { font-size: 11px; color: var(--oak-55); text-align: center; letter-spacing: 0.03em; }
+.rc-val.ped-rc-top { font-size: 16px; text-align: center; line-height: 1.25; }
+
+.ped-modal-sub { margin: -6px 0 14px; text-align: center; font-size: 13px; color: var(--oak-55); }
+.ped-form-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.ped-opt { color: var(--oak-55); font-size: 11px; letter-spacing: 0; }
+
+@media (max-width: 860px) {
+  .ped-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .ped-row .v-actions { grid-column: 1 / -1; justify-content: flex-end; }
+}
+@media (max-width: 480px) {
+  .ped-form-2 { grid-template-columns: 1fr; }
+}
