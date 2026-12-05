@@ -23,7 +23,7 @@ function renderPedidos(root) {
     <p class="ped-sub">Anotá lo que la gente pregunta y el local no trae. Lo que se repite es lo que conviene traer la próxima temporada.</p>
     <div id="pedResumen"></div>
     <div class="gastos-top">
-      <button class="btn-primary v-new-btn" id="pedNewBtn"><i class="ti ti-plus"></i> Anotar pedido</button>
+      <button class="btn-primary v-new-btn" id="pedNewBtn"><i class="ti ti-plus"></i> Anotar prenda faltante</button>
     </div>
     <div id="pedFiltros"></div>
     <div class="cambios-list" id="pedList"><div class="soon"><i class="ti ti-loader"></i><p>Cargando...</p></div></div>`;
@@ -36,8 +36,8 @@ async function cargarPedidos() {
   const list = document.getElementById("pedList");
   if (!list) return; // se cambió de sección mientras cargaba
   if (!res.ok) {
-    list.innerHTML = `<div class="soon"><i class="ti ti-alert-triangle"></i><p>No se pudieron cargar los pedidos.</p></div>`;
-    toast("No se pudo leer la lista de pedidos. Revisá la conexión.");
+    list.innerHTML = `<div class="soon"><i class="ti ti-alert-triangle"></i><p>No se pudieron cargar las prendas faltantes.</p></div>`;
+    toast("No se pudo leer la lista de faltantes. Revisá la conexión.");
     return;
   }
   _pedidos = res.pedidos;
@@ -198,7 +198,7 @@ function pintarPedidos(f) {
   if (!grupos.length) {
     const hayFiltro = f.q || f.color || f.talle || f.mes || f.min;
     list.innerHTML = `<div class="soon"><i class="ti ti-hanger-off"></i><p>${
-      hayFiltro ? "Ningún pedido coincide con el filtro." : "Todavía no hay pedidos anotados.<br>Cuando alguien pregunte por algo que no tenemos, anotalo acá."
+      hayFiltro ? "Ninguna prenda coincide con el filtro." : "Todavía no hay prendas faltantes anotadas.<br>Cuando alguien pregunte por algo que no tenemos, anotalo acá."
     }</p></div>`;
     return;
   }
@@ -210,7 +210,7 @@ function pintarPedidos(f) {
       <div class="ped-grupo">
         <div class="ped-grupo-head">
           <span class="ped-grupo-nombre">${escAttr(g.prenda).toUpperCase()}</span>
-          <span class="ped-grupo-total ${nivelPedido(g.total)}">${g.total} ${g.total === 1 ? "pedido" : "pedidos"}</span>
+          <span class="ped-grupo-total ${nivelPedido(g.total)}">${g.total} ${g.total === 1 ? "vez" : "veces"}</span>
           <button class="v-icon" data-grupo="${gi}" title="Anotar esta prenda en otro color o talle"><i class="ti ti-plus"></i></button>
         </div>
         ${filas}
@@ -233,15 +233,15 @@ function filaPedidoHTML(x, i) {
     <div class="crow ped-row" data-i="${i}">
       <div class="c-meta">
         <span class="c-vars"><strong>${detalle ? escAttr(detalle) : "Sin color ni talle"}</strong></span>
-        <span class="c-fecha">Último pedido: ${fmtFecha(x.ultima)}${x.cantidad > 1 ? " · " + resumenMesesPedido(x) : ""}</span>
+        <span class="c-fecha">Última vez: ${fmtFecha(x.ultima)}${x.cantidad > 1 ? " · " + resumenMesesPedido(x) : ""}</span>
       </div>
       <div class="ped-count ${nivelPedido(x.cantidad)}">
         <strong>${x.cantidad}</strong>
-        <span>${x.cantidad === 1 ? "pedido" : "pedidos"}</span>
+        <span>${x.cantidad === 1 ? "vez" : "veces"}</span>
       </div>
       <div class="v-actions">
-        <button class="v-icon" data-act="menos" title="Restar un pedido (saca el último anotado)"><i class="ti ti-minus"></i></button>
-        <button class="v-icon ok" data-act="mas" title="Sumar un pedido (se anota con la fecha de hoy)"><i class="ti ti-plus"></i></button>
+        <button class="v-icon" data-act="menos" title="Restar una (saca la última anotada)"><i class="ti ti-minus"></i></button>
+        <button class="v-icon ok" data-act="mas" title="Sumar una (se anota con la fecha de hoy)"><i class="ti ti-plus"></i></button>
         <button class="v-icon danger" data-act="del" title="Borrar la fila entera"><i class="ti ti-trash"></i></button>
       </div>
     </div>`;
@@ -270,23 +270,24 @@ function pintarResumenPedidos(grupos, f) {
       : "")
     : "—";
   const periodo = f && f.mes ? mesLegible(f.mes) : "Todo el historial";
+  const repetidas = grupos.filter((g) => g.total >= 3).length;
 
   cont.innerHTML = `
     <div class="resumen-cards">
       <div class="rcard">
-        <span class="rc-label">Pedidos anotados</span>
+        <span class="rc-label">Faltantes anotados</span>
         <span class="rc-val">${total}</span>
         <span class="ped-rc-pie">${escAttr(periodo)}</span>
       </div>
       <div class="rcard">
         <span class="rc-label">Prendas distintas</span>
         <span class="rc-val">${grupos.length}</span>
-        <span class="ped-rc-pie">${grupos.filter((g) => g.total >= 3).length} pedidas 3 veces o más</span>
+        <span class="ped-rc-pie">${repetidas} ${repetidas === 1 ? "pedida" : "pedidas"} 3 veces o más</span>
       </div>
       <div class="rcard rc-net">
         <span class="rc-label">La más pedida</span>
         <span class="rc-val ped-rc-top">${topTexto}</span>
-        <span class="ped-rc-pie">${top ? top.total + (top.total === 1 ? " pedido" : " pedidos") : ""}</span>
+        <span class="ped-rc-pie">${top ? top.total + (top.total === 1 ? " vez" : " veces") : ""}</span>
       </div>
     </div>`;
 }
@@ -321,8 +322,8 @@ async function sumarPedido(x) {
   const res = deHoy
     ? await API.actualizarPedido(deHoy.id, { cantidad: deHoy.cantidad + 1 })
     : await API.crearPedido({ prenda: x.prenda, talle: x.talle, color: x.color, cantidad: 1, fecha: hoy });
-  if (!res || !res.ok) return toast("No se pudo sumar el pedido. Revisá la conexión.");
-  toast("Sumado · " + (x.cantidad + 1) + " pedidos");
+  if (!res || !res.ok) return toast("No se pudo sumar. Revisá la conexión.");
+  toast("Sumada · la pidieron " + (x.cantidad + 1) + " veces");
   cargarPedidos();
 }
 
@@ -334,9 +335,9 @@ async function restarPedido(x) {
   const res = ultimo.cantidad > 1
     ? await API.actualizarPedido(ultimo.id, { cantidad: ultimo.cantidad - 1 })
     : await API.eliminarPedido(ultimo.id);
-  if (!res || !res.ok) return toast("No se pudo restar el pedido. Revisá la conexión.");
+  if (!res || !res.ok) return toast("No se pudo restar. Revisá la conexión.");
   const quedan = x.cantidad - 1;
-  toast(quedan > 0 ? "Restado · " + quedan + (quedan === 1 ? " pedido" : " pedidos") : "Fila vacía: se quitó de la lista");
+  toast(quedan > 0 ? "Restada · quedan " + quedan + (quedan === 1 ? " vez" : " veces") : "Fila vacía: se quitó de la lista");
   cargarPedidos();
 }
 
@@ -344,7 +345,7 @@ async function borrarFilaPedido(x) {
   const detalle = [x.color, x.talle ? "talle " + x.talle : ""].filter(Boolean).join(" ");
   dobleConfirmacion({
     titulo: "Borrar la fila",
-    mensaje1: `Vas a borrar los ${x.cantidad} pedidos de ${x.prenda}${detalle ? " " + detalle : ""}.`,
+    mensaje1: `Vas a borrar las ${x.cantidad} veces que pidieron ${x.prenda}${detalle ? " " + detalle : ""}.`,
     mensaje2: "Se pierde el registro de cuándo se pidió. ¿Confirmás?",
     textoBoton: "Borrar",
     onOk: async () => {
@@ -375,8 +376,8 @@ function abrirNuevoPedido(pre) {
   document.getElementById("modalRoot").innerHTML = `
     <div class="modal-overlay" id="ov"></div>
     <div class="modal">
-      <h2>Anotar pedido</h2>
-      <p class="ped-modal-sub">Algo que preguntaron y no tenemos.</p>
+      <h2>Anotar prenda faltante</h2>
+      <p class="ped-modal-sub">Algo que preguntaron y no había en el local.</p>
       <div class="field">
         <label>Prenda</label>
         <input class="sinput" id="pdPrenda" list="listaPrendasPedidas" placeholder="Ej. Saco, Camisa, Corbata" value="${escAttr(p.prenda || "")}" autocomplete="off">
@@ -429,9 +430,9 @@ function abrirNuevoPedido(pre) {
     if (previa) prenda = previa;
 
     const res = await API.crearPedido({ prenda, talle, color, cantidad, fecha });
-    if (!res || !res.ok) return toast("No se pudo anotar el pedido. Revisá la conexión.");
+    if (!res || !res.ok) return toast("No se pudo anotar. Revisá la conexión.");
     cerrarModal();
-    toast(cantidad > 1 ? `Anotados ${cantidad} pedidos de ${prenda}` : `Anotado: ${prenda}`);
+    toast(cantidad > 1 ? `Anotado: ${prenda}, ${cantidad} veces` : `Anotado: ${prenda}`);
     cargarPedidos();
   }, "Guardando...");
 }
