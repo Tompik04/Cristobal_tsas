@@ -233,14 +233,15 @@ function renderBarraCambio() {
   const c = State.cambioEnCurso;
   if (!c || !c.ventas || !c.ventas.length) { root.innerHTML = ""; return; }
 
-  // lo que se le acredita: el valor de cada prenda devuelta
-  const credito = c.ventas.reduce((a, v) => a + (v.precioProducto != null ? v.precioProducto : (v.precioBase || 0)), 0);
+  // lo que se le acredita: el valor de lo que devuelve. Si una línea tenía
+  // varias unidades y trae una sola, acredita la parte (ver cambios.js).
+  const credito = c.ventas.reduce((a, v) => a + valorDevueltoDe(v), 0);
   // lo que se lleva: el carrito activo
   const nuevas = State.carrito.reduce((a, l) => a + precioLinea(l), 0);
   const dif = nuevas - credito;
   const unidades = State.carrito.reduce((a, l) => a + l.cantidad, 0);
 
-  const detalle = c.ventas.map((v) => `${escAttr(v.marca || v.codigo)} ${talleLegiblePorCodigo(v.talle, v.codigo)}/${v.color}`).join(" + ");
+  const detalle = c.ventas.map((v) => `${escAttr(v.marca || v.codigo)} ${talleLegiblePorCodigo(v.talle, v.codigo)}/${v.color}${detalleUnidades(v)}`).join(" + ");
   let estado, clase;
   if (!unidades) { estado = "Elegí las prendas que se lleva"; clase = "espera"; }
   else if (Math.abs(dif) < 0.5) { estado = "Justo, sin diferencia"; clase = "ok"; }

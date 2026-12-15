@@ -407,11 +407,17 @@ function abrirNuevoVoucher() {
    ============================================================ */
 async function abrirVoucherDesdeVenta(v, opts) {
   opts = opts || {};
+  // Una línea puede tener varias unidades de la misma prenda (x2) y el cliente
+  // devolver solo una. opts.unidades dice cuántas trae; quien no lo aclara
+  // devuelve la línea entera, que es como venía funcionando.
+  const totalLinea = v.cantidad || 1;
+  const unidades = Math.min(totalLinea, Math.max(1, Number(opts.unidades) || totalLinea));
+  const propUnidades = unidades / totalLinea;
   // por defecto, el valor de la prenda para el cliente (lo mismo que acreditaría
   // un cambio normal), no el precio final cobrado: ese incluye recargo de tarjeta.
   const montoSugerido = opts.montoSugerido != null
     ? opts.montoSugerido
-    : (v.precioProducto != null ? v.precioProducto : (v.precioBase || 0));
+    : (v.precioProducto != null ? v.precioProducto : (v.precioBase || 0)) * propUnidades;
 
   const venceDefault = (() => {
     const d = new Date(); d.setDate(d.getDate() + CONFIG.DIAS_VENCIMIENTO_VOUCHER);
@@ -452,7 +458,7 @@ async function abrirVoucherDesdeVenta(v, opts) {
     <div class="modal-overlay" id="gvOv"></div>
     <div class="modal">
       <h2>Generar voucher</h2>
-      <p class="dc-msg">Por la venta de <strong>${escAttr(v.marca || v.codigo)}</strong> (${escAttr(talleLegiblePorCodigo(v.talle, v.codigo))}/${escAttr(v.color)}).</p>
+      <p class="dc-msg">Por la venta de <strong>${escAttr(v.marca || v.codigo)}</strong> (${escAttr(talleLegiblePorCodigo(v.talle, v.codigo))}/${escAttr(v.color)})${unidades < totalLinea ? ` · devuelve <strong>${unidades}</strong> de ${totalLinea}` : ""}.</p>
       <div class="field">
         <label>Monto del voucher <span style="color:var(--oak-55)">— lo que pagó por la prenda</span></label>
         <input class="sinput" type="number" min="0" id="gvMonto" value="${montoSugerido}">
@@ -586,7 +592,7 @@ async function abrirVoucherDesdeVenta(v, opts) {
     const fallas = [];
 
     // la prenda vuelve al stock (es una devolución)
-    const rStock = await API.ajustarStockPorVariante(v.codigo, v.talle, v.color, v.cantidad);
+    const rStock = await API.ajustarStockPorVariante(v.codigo, v.talle, v.color, unidades);
     if (!rStock || !rStock.ok) fallas.push("no se repuso la prenda al stock");
     else {
       const s = State.stock.find((x) => x.codigo === v.codigo && x.talle === v.talle && x.color === v.color);
@@ -594,7 +600,12 @@ async function abrirVoucherDesdeVenta(v, opts) {
     }
 
     // marcar la venta: ya generó voucher (no se puede volver a generar ni restaurar)
-    const rMarca = await API.marcarVoucherGenerado(v.id, idVoucher);
+    // si vuelve solo una parte de la línea, se parte en dos: las unidades que el
+    // cliente se queda conservan su ventana de cambio
+    const rMarca = unidades < totalLinea
+      ? await API.partirVentaDevuelta(v.id, unidades, { voucher_generado: idVoucher })
+          .then(() => ({ ok: true })).catch((e) => ({ ok: false, error: mensajeDeError(e) }))
+      : await API.marcarVoucherGenerado(v.id, idVoucher);
     if (!rMarca || !rMarca.ok) fallas.push("la venta quedó sin marcar (se podría generar otro voucher por la misma prenda)");
     else v.voucherGenerado = idVoucher;
 

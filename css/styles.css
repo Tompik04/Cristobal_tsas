@@ -1845,3 +1845,10 @@ input[type="datetime-local"]:hover::-webkit-calendar-picker-indicator {
 @media (max-width: 480px) {
   .ped-form-2 { grid-template-columns: 1fr; }
 }
+
+/* selector de cuántas unidades devuelve el cliente (filas de x2, x3...) */
+.c-devuelve { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px;
+  font-size: 12px; color: var(--oak-60); letter-spacing: 0.03em; }
+.c-devuelve select { background: var(--oak-08); border: 1px solid var(--oak-35); color: var(--pale-oak);
+  border-radius: 7px; padding: 2px 6px; font-family: inherit; font-size: 13px; cursor: pointer; }
+.c-devuelve select option { background: var(--evergreen); color: var(--pale-oak); }

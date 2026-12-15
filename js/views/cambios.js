@@ -17,9 +17,41 @@ let _fechaCambio = null;
 // ids de ventas seleccionadas para un cambio de VARIAS prendas
 let _cambiosSel = new Set();
 
+/* ===== DEVOLUCIONES PARCIALES =====
+   Una línea de venta puede tener VARIAS unidades de la misma prenda (x2, x3):
+   es una sola fila de `ventas` con `cantidad` y el precio de todas juntas.
+   La fila se trataba como un bloque, así que si el cliente volvía con una sola
+   igual se le acreditaba el valor de las dos, volvían las dos al stock y la
+   línea entera quedaba "cambiada" (la que se quedaba perdía su derecho a
+   cambio). Por eso ahora cada fila dice cuántas unidades está devolviendo. */
+let _devolver = {}; // idVenta -> unidades que devuelve el cliente
+
+function unidadesDevueltas(v) {
+  const total = v.cantidad || 1;
+  // una prenda de cuenta corriente tiene su propio cierre: va entera
+  if (total <= 1 || v.esItemCuenta) return total;
+  // ya decidido (el objeto viaja hasta el popup de intercambio)
+  if (v.cantidadDevuelta != null) return Math.min(total, Math.max(1, v.cantidadDevuelta));
+  const n = Number(_devolver[v.id]);
+  return (n >= 1 && n <= total) ? n : 1; // por defecto vuelve UNA sola
+}
+// lo que pagó la línea completa (todas sus unidades)
+function valorLinea(v) {
+  return (v.precioProducto != null ? v.precioProducto : v.precioBase) || 0;
+}
+// lo que se le acredita por lo que realmente devuelve
+function valorDevueltoDe(v) {
+  return valorLinea(v) * (unidadesDevueltas(v) / (v.cantidad || 1));
+}
+// la venta tal como entra al cambio, con las unidades ya fijadas
+function ventaParaCambio(v) {
+  return Object.assign({}, v, { cantidadDevuelta: unidadesDevueltas(v) });
+}
+
 async function cargarCambios() {
   const list = document.getElementById("cambiosList");
   _cambiosSel = new Set(); // limpiar selección al recargar
+  _devolver = {};            // y volver a 'devuelve una' en cada fila
   const res = await API.getVentas();
   if (!res.ok) { list.innerHTML = `<div class="soon"><i class="ti ti-alert-triangle"></i><p>No se pudieron cargar las ventas.</p></div>`; return; }
 
@@ -112,7 +144,7 @@ function actualizarBarraCambios() {
     actualizarBarraCambios();
   };
   document.getElementById("cambSelIr").onclick = () => {
-    const ventas = _ventasCambios.filter((v) => _cambiosSel.has(v.id));
+    const ventas = _ventasCambios.filter((v) => _cambiosSel.has(v.id)).map(ventaParaCambio);
     if (ventas.length) empezarCambio(ventas);
   };
 }
@@ -157,6 +189,23 @@ function crowHTML(v) {
   const claseFila = est.tipo === "vencido" ? "expirado" : (est.tipo === "espera" ? "pendiente-ventana" : "");
   const claseEstado = est.tipo === "vencido" ? "vencido" : est.tipo;
   const ofertaTxt = v.oferta ? ` · ${v.oferta}% off` : "";
+  // con varias unidades hay que poder devolver solo algunas: el precio grande
+  // es lo que se acredita por lo que trae, no el total de la línea
+  const unidades = v.cantidad || 1;
+  const varias = unidades > 1 && !v.esItemCuenta;
+  const dev = unidadesDevueltas(v);
+  const precioHTML = varias
+    ? `<div class="c-precio">
+        <span class="c-precio-parcial" data-rol="credito">${formatPrecio(valorLinea(v) * dev / unidades)}</span>
+        <span class="c-precio-total">${formatPrecio(valorLinea(v) / unidades)} c/u · ${formatPrecio(valorLinea(v))} las ${unidades}</span>
+      </div>`
+    : `<div class="c-precio">${formatPrecio(valorLinea(v))}</div>`;
+  const selDev = varias
+    ? `<span class="c-devuelve">Devuelve
+        <select data-act="devcant">${Array.from({ length: unidades }, (_, i) => i + 1)
+          .map((n) => `<option value="${n}"${n === dev ? " selected" : ""}>${n}</option>`).join("")}</select>
+        de ${unidades}</span>`
+    : "";
   return `
     <div class="crow ${claseFila}${v.esItemCuenta ? " crow-cuenta" : ""}" data-id="${v.id}">
       <label class="crow-sel">${v.esItemCuenta ? "" : `<input type="checkbox" data-act="selc">`}</label>
@@ -168,8 +217,9 @@ function crowHTML(v) {
         <span class="c-vars">Talle <strong>${talleLegiblePorCodigo(v.talle, v.codigo)}</strong> · Color <strong>${v.color}</strong> · x${v.cantidad}${ofertaTxt}</span>
         <span class="c-fecha">${fmtFechaHora(v.fechaHora)}${v.esItemCuenta ? ` · <span class="c-cta-tag"><i class="ti ti-user-dollar"></i> ${escAttr(v.nombreCuenta)}</span>` : ""}</span>
         <span class="c-estado ${claseEstado}">${est.label}${limiteCambioCorrido(v) ? ` <i class="ti ti-calendar-check" title="Fecha corrida a mano"></i>` : ""}</span>
+        ${selDev}
       </div>
-      <div class="c-precio">${formatPrecio(v.precioProducto != null ? v.precioProducto : v.precioBase)}</div>
+      ${precioHTML}
       <div class="c-acts">
         ${v.esItemCuenta ? "" : `
         <button class="c-swap c-fecha-btn" data-act="editlimite" title="Corregir la fecha límite de cambio">
@@ -196,6 +246,14 @@ function empezarCambio(ventas) {
 function bindCrow(list, v) {
   const row = list.querySelector(`.crow[data-id="${v.id}"]`);
   const swap = row.querySelector('[data-act="swap"]');
+  // cuántas unidades devuelve (solo en líneas de más de una)
+  const selDev = row.querySelector('[data-act="devcant"]');
+  if (selDev) selDev.onchange = () => {
+    _devolver[v.id] = Number(selDev.value) || 1;
+    // refrescar el crédito de ESTA fila, sin repintar la lista entera
+    const el = row.querySelector('[data-rol="credito"]');
+    if (el) el.textContent = formatPrecio(valorDevueltoDe(v));
+  };
   // una prenda de cuenta corriente arranca su propio flujo: no es una venta y
   // el cierre tiene que ofrecer que la diferencia vaya a la deuda o se cobre
   if (v.esItemCuenta) {
@@ -210,10 +268,10 @@ function bindCrow(list, v) {
         mensaje1: `La venta de ${v.codigo} está fuera del período de cambio (vencido).`,
         mensaje2: "Vas a hacer un cambio de forma excepcional sobre una venta vencida. ¿Confirmás?",
         textoBoton: "Hacer cambio igual",
-        onOk: () => empezarCambio([v]),
+        onOk: () => empezarCambio([ventaParaCambio(v)]),
       });
     } else {
-      empezarCambio([v]);
+      empezarCambio([ventaParaCambio(v)]);
     }
   };
   // cambiar la prenda por un voucher en vez de por otra prenda.
@@ -222,7 +280,7 @@ function bindCrow(list, v) {
   // ya generó voucher, así no se puede cambiar ni restaurar después.
   const vou = row.querySelector('[data-act="voucher"]');
   if (vou) vou.onclick = () => {
-    const abrir = () => abrirVoucherDesdeVenta(v, { onListo: cargarCambios });
+    const abrir = () => abrirVoucherDesdeVenta(v, { unidades: unidadesDevueltas(v), onListo: cargarCambios });
     const est = estadoCambio(v);
     if (est.tipo === "vencido") {
       dobleConfirmacion({
@@ -306,6 +364,14 @@ function abrirEditarLimiteCambio(v) {
   });
 }
 
+// " · x1 de 2" cuando la línea tenía varias unidades y vuelve solo una parte
+function detalleUnidades(v) {
+  const total = v.cantidad || 1;
+  if (total <= 1) return "";
+  const dev = unidadesDevueltas(v);
+  return dev < total ? ` · x${dev} de ${total}` : ` · x${total}`;
+}
+
 // ---- Popup de intercambio ----
 function abrirIntercambio(ventas) {
   const lista = Array.isArray(ventas) ? ventas : [ventas];
@@ -318,8 +384,9 @@ function abrirIntercambio(ventas) {
 
   const totalNuevas = State.carrito.reduce((a, l) => a + precioLinea(l), 0);
 
-  // valor que realmente pagó una prenda (con su descuento)
-  const valorPagado = (v) => (v.precioProducto != null ? v.precioProducto : v.precioBase) || 0;
+  // valor que realmente pagó lo que el cliente trae (con su descuento).
+  // Si la línea tenía varias unidades y vuelve con una, acredita la parte.
+  const valorPagado = (v) => valorDevueltoDe(v);
 
   // ===== Valor que se le acredita al cliente por lo que devuelve =====
   let valorDevuelto, descuentoPersiste = false, pagoConDescuento = 0;
@@ -328,8 +395,10 @@ function abrirIntercambio(ventas) {
     // si la prenda nueva es del mismo modelo o vale lo mismo de lista. Así, cambiar una
     // prenda con descuento por otra equivalente no le cuesta nada al cliente.
     const venta = lista[0];
+    const propDev = unidadesDevueltas(venta) / (venta.cantidad || 1);
     pagoConDescuento = valorPagado(venta);
-    const precioListaOriginal = venta.precioBase || 0;
+    // el precio de lista también es por lo que trae, no por la línea entera
+    const precioListaOriginal = (venta.precioBase || 0) * propDev;
     const tuvoDescuento = pagoConDescuento < precioListaOriginal - 0.5;
     const hayEquivalente = State.carrito.some((l) => {
       const listaNueva = precioListaDeLinea(l);
@@ -349,7 +418,7 @@ function abrirIntercambio(ventas) {
         <img src="${imgPrenda(lista[0].codigo, categoriaDeStock(lista[0].codigo))}" onerror="this.style.opacity=0.3">
         <div class="sc-info">
           <strong>${lista[0].marca}</strong>
-          <span class="sc-cod">${lista[0].codigo} · ${talleLegiblePorCodigo(lista[0].talle, lista[0].codigo)}/${lista[0].color}</span>
+          <span class="sc-cod">${lista[0].codigo} · ${talleLegiblePorCodigo(lista[0].talle, lista[0].codigo)}/${lista[0].color}${detalleUnidades(lista[0])}</span>
           <span class="sc-price">${formatPrecio(valorDevuelto)}</span>
           ${descuentoPersiste ? `<span class="sc-desc-persiste"><i class="ti ti-discount-check"></i> Descuento trasladado (pagó ${formatPrecio(pagoConDescuento)})</span>` : ""}
         </div>
@@ -359,7 +428,7 @@ function abrirIntercambio(ventas) {
         <img src="${imgPrenda(venta.codigo, categoriaDeStock(venta.codigo))}" onerror="this.style.opacity=0.3">
         <div class="sc-info">
           <strong>${venta.marca}</strong>
-          <span class="sc-cod">${venta.codigo} · ${talleLegiblePorCodigo(venta.talle, venta.codigo)}/${venta.color}</span>
+          <span class="sc-cod">${venta.codigo} · ${talleLegiblePorCodigo(venta.talle, venta.codigo)}/${venta.color}${detalleUnidades(venta)}</span>
           <span class="sc-price">${formatPrecio(valorPagado(venta))}</span>
         </div>
       </div>`).join("");
@@ -823,7 +892,7 @@ async function confirmarIntercambio(ventas, info) {
     // reponer stock de cada prenda devuelta
     ventas.forEach((venta) => {
       const dev = State.stock.find((s) => s.codigo === venta.codigo && s.talle === venta.talle && s.color === venta.color);
-      if (dev) dev.cantidad += venta.cantidad;
+      if (dev) dev.cantidad += unidadesDevueltas(venta);
     });
     // vaciar carrito (mismo patron que ventas.js: sin sync el carrito revive
     // desde Carritos.lista/localStorage al cambiar de pestana o recargar)
@@ -840,6 +909,7 @@ async function confirmarIntercambio(ventas, info) {
     else toast("Cambio realizado");
     cargarCambios();
   } else {
-    toast("Error al registrar el cambio");
+    // el detalle importa: si el cambio se cortó a la mitad hay que mirar la venta
+    toast(res.error ? "No se pudo registrar el cambio: " + res.error : "Error al registrar el cambio", 9000);
   }
 }

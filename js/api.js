@@ -686,6 +686,80 @@ const API = {
   },
 
   // ---------- INTERCAMBIO ----------
+  // Devolución PARCIAL de una línea con varias unidades: la fila se parte en dos.
+  //
+  // Las unidades que el cliente SE QUEDA pasan a una fila nueva de la MISMA
+  // venta, con su ventana de cambio intacta (antes perdían el derecho a cambio
+  // porque se marcaba "cambiada" la línea entera). La fila ORIGINAL se queda con
+  // lo devuelto y es la que se marca, así `cambio_de` —y el restaurar que lo
+  // deshace— siguen apuntando al mismo id de siempre.
+  //
+  // La plata del día no se mueve: los precios se reparten proporcionalmente, así
+  // que las dos filas suman exactamente lo que sumaba la original.
+  // `sello` = cómo se marca la fila devuelta. Por defecto { cambiada: true },
+  // pero el voucher usa { voucher_generado: id }: son dos cierres distintos y
+  // ponerle los dos a la misma fila cambiaría cómo la cuentan los informes.
+  async partirVentaDevuelta(id, devueltas, sello) {
+    const marca = sello || { cambiada: true };
+    const filas = await SB.select("ventas", "select=*&id=eq." + enc(id));
+    if (!filas.length) throw new Error("no se encontró la venta " + id);
+    const o = filas[0];
+    const total = Number(o.cantidad) || 0;
+    const quedan = total - devueltas;
+    if (quedan <= 0) { await SB.update("ventas", "id=eq." + enc(id), marca); return null; }
+
+    const escalar = (n, prop) => (n == null ? null : Number(n) * prop);
+    const escalarPagos = (pg, prop) => (Array.isArray(pg)
+      ? pg.map((x) => ({ metodo: x.metodo, monto: (Number(x.monto) || 0) * prop }))
+      : (pg || null));
+    const propQueda = quedan / total, propDev = devueltas / total;
+
+    // id libre DENTRO de la misma venta ("V-123-0" → "V-123-4"), para que la
+    // fila nueva siga agrupada con el resto de la compra en el historial.
+    const prefijo = String(id).replace(/-\d+$/, "");
+    const hermanas = await SB.select("ventas", "select=id&id=like." + enc(prefijo + "-*"));
+    let mayor = -1;
+    hermanas.forEach((r) => {
+      const m = /-(\d+)$/.exec(String(r.id));
+      if (m) mayor = Math.max(mayor, Number(m[1]));
+    });
+    const idNuevo = prefijo + "-" + (mayor + 1);
+
+    // primero la fila nueva: si falla, la venta original queda intacta
+    await SB.insert("ventas", [Object.assign({}, o, {
+      id: idNuevo,
+      cantidad: quedan,
+      precio_base: escalar(o.precio_base, propQueda),
+      precio_producto: escalar(o.precio_producto, propQueda),
+      precio_final: escalar(o.precio_final, propQueda),
+      pagos: escalarPagos(o.pagos, propQueda),
+      cambiada: false,
+    })]);
+
+    try {
+      await SB.update("ventas", "id=eq." + enc(id), Object.assign({
+        cantidad: devueltas,
+        precio_base: escalar(o.precio_base, propDev),
+        precio_producto: escalar(o.precio_producto, propDev),
+        precio_final: escalar(o.precio_final, propDev),
+        pagos: escalarPagos(o.pagos, propDev),
+      }, marca));
+    } catch (e) {
+      // Si este paso no entró, la plata quedaría contada dos veces. Pero una
+      // falla de red deja el resultado INCIERTO (puede haber entrado igual),
+      // así que se le pregunta a la base antes de borrar nada: ante la duda NO
+      // se borra, y el error sale a pantalla para revisar la venta a mano.
+      let aplicado = true;
+      try {
+        const chk = await SB.select("ventas", "select=cantidad&id=eq." + enc(id));
+        aplicado = !!(chk.length && Number(chk[0].cantidad) === devueltas);
+      } catch (e2) { aplicado = true; }
+      if (!aplicado) await SB.remove("ventas", "id=eq." + enc(idNuevo));
+      throw new Error("la venta " + id + " quedó a medio partir: revisala en el historial");
+    }
+    return idNuevo;
+  },
+
   async registrarIntercambio(p) {
     if (CONFIG.MODO_PRUEBA) return this._mock("registrarIntercambio", p);
     try {
@@ -698,11 +772,15 @@ const API = {
         ? p.ventasDevueltas
         : (p.ventaDevuelta ? [p.ventaDevuelta] : []);
       for (const v of devueltas) {
-        // cada prenda vuelve al stock...
-        await this.ajustarStockPorVariante(v.codigo, v.talle, v.color, v.cantidad || 1);
+        // una línea puede tener varias unidades y volver solo una parte
+        const total = Number(v.cantidad) || 1;
+        const dev = Math.min(total, Math.max(1, Number(v.cantidadDevuelta) || total));
+        // al stock vuelve SOLO lo que trajo el cliente...
+        await this.ajustarStockPorVariante(v.codigo, v.talle, v.color, dev);
         // ...pero la venta NO se anula: la plata sigue contando el día que se cobró.
         // Solo se marca como "cambiada" para que no se pueda volver a cambiar/restaurar.
-        await SB.update("ventas", "id=eq." + enc(v.id), { cambiada: true });
+        if (dev >= total) await SB.update("ventas", "id=eq." + enc(v.id), { cambiada: true });
+        else await this.partirVentaDevuelta(v.id, dev);
       }
       // ids de todas las devueltas, para poder deshacer el cambio entero al restaurar
       const cambioDeIds = devueltas.map((v) => v.id).join(",");
