@@ -63,21 +63,30 @@ async function cargarCambios() {
   // normalizan a la forma de una venta para poder mostrarlas en la misma lista.
   const rc = await API.getCuentas();
   const itemsCuenta = (rc && rc.ok && rc.items ? rc.items : [])
-    .filter((i) => i.fecha && new Date(i.fecha) >= desde)
+    // una diferencia de cambio anotada en la cuenta no es una prenda que se
+    // llevó el cliente: suma deuda, pero no hay nada que cambiar
+    .filter((i) => !i.esDiferencia)
     .map((i) => {
-      const inicio = fechaLocalISO(i.fecha);
+      // si la prenda entró por un cambio, el cliente la tiene desde ESE día, no
+      // desde la compra original: la fecha que se muestra y la ventana de
+      // cambio salen del cambio. `i.fecha` no se mueve porque es la que ordena
+      // el reparto FIFO de los pagos de la cuenta.
+      const ultimo = (i.cambios && i.cambios.length) ? i.cambios[i.cambios.length - 1] : null;
+      const cuando = (ultimo && ultimo.fecha) || i.fecha;
+      const inicio = i.inicioCambio || fechaLocalISO(i.fecha);
       const credito = (i.precio || 0) * (i.cantidad || 1);
       const cta = (rc.cuentas || []).find((c) => c.id === i.cuentaId);
       return {
         id: i.id, codigo: i.codigo, marca: i.marca, talle: i.talle, color: i.color,
         cantidad: i.cantidad || 1, oferta: 0,
         precioBase: credito, precioProducto: credito,
-        fechaHora: i.fecha,
+        fechaHora: cuando,
         inicioCambio: inicio, limiteCambio: sumarDias(inicio, CONFIG.DIAS_CAMBIO),
         esItemCuenta: true, cuentaId: i.cuentaId, itemCuenta: i,
         nombreCuenta: cta ? `${cta.nombre} ${cta.apellido || ""}`.trim() : "Cuenta corriente",
       };
-    });
+    })
+    .filter((v) => v.fechaHora && new Date(v.fechaHora) >= desde);
 
   _ventasCambios = res.ventas
     .filter((v) => !v.restaurada && !v.cambiada && !v.voucherGenerado && new Date(v.fechaHora) >= desde)
@@ -108,7 +117,9 @@ async function cargarCambios() {
 function pintarCambios(f) {
   const list = document.getElementById("cambiosList");
   let lista = _ventasCambios.slice();
-  if (f.q) lista = lista.filter((v) => coincideTexto(v, f.q, ["marca", "codigo"]));
+  // nombreCuenta: la fila de una prenda de cuenta corriente muestra el nombre
+  // del cliente, así que buscar por ese nombre tiene que encontrarla.
+  if (f.q) lista = lista.filter((v) => coincideTexto(v, f.q, ["marca", "codigo", "nombreCuenta"]));
   if (f.talle) lista = lista.filter((v) => v.talle === f.talle);
   if (f.color) lista = lista.filter((v) => v.color === f.color);
   if (f.fecha) lista = lista.filter((v) => fechaLocalISO(v.fechaHora) === f.fecha);
@@ -529,6 +540,7 @@ function abrirDatosVoucher(ventas, monto) {
 // si el cliente debe pagar, pedir método de pago (simple o dividido, con vuelto y voucher)
 async function abrirPagoDiferencia(ventas, diferencia) {
   let modoDividido = false;
+  let modoCuenta = false; // la diferencia no se cobra: se anota en una cuenta corriente
   let metodo1 = null;
   let voucherSel = null;
   const diferenciaOriginal = diferencia;
@@ -539,6 +551,16 @@ async function abrirPagoDiferencia(ventas, diferencia) {
   const vouchersDisp = rv.ok
     ? rv.vouchers.filter((v) => !v.usado && diasParaVencer(v.vencimiento) >= 0)
     : [];
+
+  // cuentas corrientes, para poder anotarle la diferencia a un cliente en vez
+  // de cobrarsela
+  const rCtas = await API.getCuentas();
+  const cuentasDisp = (rCtas && rCtas.ok ? rCtas.cuentas : [])
+    .slice()
+    .sort((a, b) => `${a.nombre} ${a.apellido}`.localeCompare(`${b.nombre} ${b.apellido}`, "es"));
+  const opcCuentas = `<option value="">Elegí la cuenta…</option>`
+    + cuentasDisp.map((c) => `<option value="${c.id}">${escAttr(`${c.nombre} ${c.apellido || ""}`.trim())}</option>`).join("")
+    + `<option value="__nueva">+ Cuenta nueva</option>`;
 
   const opcVouchers = `<option value="">Sin voucher</option>` +
     vouchersDisp.map((v) => {
@@ -554,9 +576,10 @@ async function abrirPagoDiferencia(ventas, diferencia) {
       <h2>Pago de diferencia</h2>
       <div class="modal-line"><span>Diferencia a pagar</span><strong>${formatPrecio(base)}</strong></div>
 
-      <div class="pay-mode">
+      <div class="pay-mode pay-mode-3">
         <button class="pay-mode-btn selected" id="modoSimple">Pago simple</button>
-        <button class="pay-mode-btn" id="modoDiv">Pago dividido</button>
+        <button class="pay-mode-btn" id="modoDiv">Dividido</button>
+        <button class="pay-mode-btn" id="modoCta">A cuenta</button>
       </div>
 
       <div id="paySimple">
@@ -572,6 +595,18 @@ async function abrirPagoDiferencia(ventas, diferencia) {
         <div class="split-row">
           <div class="field"><label>Método 2 (resto)</label><select id="selM2">${MEDIOS_PAGO.map((m, i) => `<option value="${m}"${i === 1 ? " selected" : ""}>${m}</option>`).join("")}</select></div>
           <div class="field"><label>Monto en método 2</label><input type="text" id="montoM2" disabled value="—"></div>
+        </div>
+      </div>
+
+      <div id="payCuenta" style="display:none">
+        <p class="login-sub" style="text-align:center">La diferencia queda anotada como deuda del cliente. Hoy no entra plata.</p>
+        <div class="field"><label>Cuenta corriente</label><select id="selCuenta" class="sinput">${opcCuentas}</select></div>
+        <div id="ctaNuevaCampos" style="display:none">
+          <div class="split-row">
+            <div class="field"><label>Nombre</label><input type="text" id="ctaNuevoNom" class="sinput" placeholder="Nombre"></div>
+            <div class="field"><label>Apellido</label><input type="text" id="ctaNuevoApe" class="sinput" placeholder="Apellido"></div>
+          </div>
+          <div class="field"><label>Teléfono</label><input type="tel" id="ctaNuevoTel" class="sinput" placeholder="Opcional"></div>
         </div>
       </div>
 
@@ -597,7 +632,7 @@ async function abrirPagoDiferencia(ventas, diferencia) {
       <div class="swap-diff" style="border-top:1px solid var(--oak-20);padding-top:1rem">
         <div class="modal-line descuento-line" id="descLine" style="display:none"><span id="descLabel">Voucher</span><strong id="descVal">$0</strong></div>
         <div class="modal-line" id="recLine" style="display:none"><span>Recargo tarjeta (${Math.round(CONFIG.RECARGO_TARJETA * 100)}%)</span><strong id="recVal">$0</strong></div>
-        <div class="modal-total"><span>Total a cobrar</span><span id="difTotal">${formatPrecio(base)}</span></div>
+        <div class="modal-total"><span id="difTotalLabel">Total a cobrar</span><span id="difTotal">${formatPrecio(base)}</span></div>
       </div>
 
       <div class="vuelto-box" id="vueltoBox" style="display:none">
@@ -621,6 +656,11 @@ async function abrirPagoDiferencia(ventas, diferencia) {
   const selM2 = document.getElementById("selM2");
   const montoM1 = document.getElementById("montoM1");
   const montoM2 = document.getElementById("montoM2");
+
+  const payCuenta = document.getElementById("payCuenta");
+  const selCuenta = document.getElementById("selCuenta");
+  const ctaNuevaCampos = document.getElementById("ctaNuevaCampos");
+  const difTotalLabel = document.getElementById("difTotalLabel");
 
   const selVoucher = document.getElementById("selVoucher");
   const descLine = document.getElementById("descLine");
@@ -689,6 +729,20 @@ async function abrirPagoDiferencia(ventas, diferencia) {
     } else descLine.style.display = "none";
 
     let recargo = 0, valido = false;
+    if (modoCuenta) {
+      // no se cobra nada hoy: no hay recargo de tarjeta ni vuelto
+      recLine.style.display = "none";
+      difTotalLabel.textContent = "Se anota en la cuenta";
+      difTotal.textContent = formatPrecio(baseConDesc);
+      document.getElementById("vueltoBox").style.display = "none";
+      const sel = selCuenta.value;
+      valido = baseConDesc <= 0 || (sel === "__nueva"
+        ? !!document.getElementById("ctaNuevoNom").value.trim()
+        : !!sel);
+      btn.disabled = !valido;
+      return { recargo: 0, baseConDesc };
+    }
+    difTotalLabel.textContent = "Total a cobrar";
     if (!modoDividido) {
       if (metodo1) { recargo = recargoDe(baseConDesc, metodo1); valido = true; }
     } else {
@@ -725,7 +779,9 @@ async function abrirPagoDiferencia(ventas, diferencia) {
   }
   function actualizarVuelto(baseConDesc, recargo) {
     const box = document.getElementById("vueltoBox");
-    const ef = efectivoACobrar(recargo);
+    // el segundo argumento faltaba: `efectivoACobrar` recibia el recargo como
+    // base y nada como recargo, la suma daba NaN y el vuelto no salia nunca
+    const ef = modoCuenta ? 0 : efectivoACobrar(baseConDesc, recargo);
     if (ef > 0) {
       box.style.display = "";
       const paga = Number(document.getElementById("pagaCon").value) || 0;
@@ -736,20 +792,29 @@ async function abrirPagoDiferencia(ventas, diferencia) {
     } else box.style.display = "none";
   }
 
-  document.getElementById("modoSimple").onclick = () => {
-    modoDividido = false;
-    document.getElementById("modoSimple").classList.add("selected");
-    document.getElementById("modoDiv").classList.remove("selected");
-    paySimple.style.display = ""; payDividido.style.display = "none";
+  function elegirModo(cual) {
+    modoDividido = cual === "dividido";
+    modoCuenta = cual === "cuenta";
+    [["modoSimple", "simple"], ["modoDiv", "dividido"], ["modoCta", "cuenta"]].forEach(([id, k]) => {
+      document.getElementById(id).classList.toggle("selected", k === cual);
+    });
+    paySimple.style.display = cual === "simple" ? "" : "none";
+    payDividido.style.display = cual === "dividido" ? "" : "none";
+    payCuenta.style.display = cual === "cuenta" ? "" : "none";
+    // a cuenta corriente no entra plata hoy: no hay factura que emitir
+    if (modoCuenta) PanelFactura.cerrar(); else chequearFactura();
     recalcular();
-  };
-  document.getElementById("modoDiv").onclick = () => {
-    modoDividido = true;
-    document.getElementById("modoDiv").classList.add("selected");
-    document.getElementById("modoSimple").classList.remove("selected");
-    paySimple.style.display = "none"; payDividido.style.display = "";
+  }
+  document.getElementById("modoSimple").onclick = () => elegirModo("simple");
+  document.getElementById("modoDiv").onclick = () => elegirModo("dividido");
+  document.getElementById("modoCta").onclick = () => elegirModo("cuenta");
+  selCuenta.addEventListener("change", () => {
+    ctaNuevaCampos.style.display = selCuenta.value === "__nueva" ? "" : "none";
     recalcular();
-  };
+  });
+  ["ctaNuevoNom", "ctaNuevoApe", "ctaNuevoTel"].forEach((id) => {
+    document.getElementById(id).addEventListener("input", recalcular);
+  });
   // ---- factura ----
   // Antes este popup no la pedia: un cambio cobrado con tarjeta no generaba la
   // fila en `facturas` y, como la pestana Facturas lee esa tabla, la operacion
@@ -791,9 +856,31 @@ async function abrirPagoDiferencia(ventas, diferencia) {
     recalcular();
   });
 
-  btn.onclick = () => {
+  btn.onclick = async () => {
     const { recargo, baseConDesc } = recalcular();
     const totalCobrar = baseConDesc + recargo;
+
+    // ---- la diferencia se anota en una cuenta corriente ----
+    if (modoCuenta && baseConDesc > 0) {
+      let cuentaId = selCuenta.value;
+      if (cuentaId === "__nueva") {
+        const nombre = document.getElementById("ctaNuevoNom").value.trim();
+        if (!nombre) return toast("Falta el nombre de la cuenta");
+        cuentaId = "CC-" + Date.now();
+        const rn = await API.crearCuenta({
+          id: cuentaId, nombre,
+          apellido: document.getElementById("ctaNuevoApe").value.trim(),
+          telefono: document.getElementById("ctaNuevoTel").value.trim(),
+        });
+        if (!rn.ok) return toast("No se pudo crear la cuenta: " + (rn.error || ""), 8000);
+      }
+      if (!cuentaId) return toast("Elegí la cuenta donde anotar la diferencia");
+      return confirmarIntercambio(ventas, {
+        diferencia: baseConDesc, voucher: 0, metodoPago: "Cuenta corriente", pagos: [],
+        voucherUsado: voucherSel ? voucherSel.id : null,
+        cuentaDiferencia: { cuentaId, monto: baseConDesc },
+      });
+    }
 
     const datosFac = PanelFactura.leer();
     if (PanelFactura.exigeFactura(metodosEnUso()) && !PanelFactura.incompleto()) {
@@ -870,6 +957,7 @@ async function confirmarIntercambio(ventas, info) {
     pagos: info.pagos || null,
     voucherUsado: info.voucherUsado || null,
     sobranteVoucher: info.sobranteVoucher || null,
+    cuentaDiferencia: info.cuentaDiferencia || null,
     voucher,
   });
 
@@ -904,7 +992,8 @@ async function confirmarIntercambio(ventas, info) {
     actualizarBadge();
     renderCartFab();
     cerrarModal();
-    if (info.sobranteVoucher) toast(`Cambio hecho · Voucher de saldo ${formatPrecio(info.sobranteVoucher.monto)}`);
+    if (info.cuentaDiferencia) toast(`Cambio hecho · ${formatPrecio(info.cuentaDiferencia.monto)} anotados en la cuenta`);
+    else if (info.sobranteVoucher) toast(`Cambio hecho · Voucher de saldo ${formatPrecio(info.sobranteVoucher.monto)}`);
     else if (voucher) toast(`Cambio hecho · Voucher de ${formatPrecio(voucher.monto)}`);
     else toast("Cambio realizado");
     cargarCambios();

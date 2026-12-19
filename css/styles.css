@@ -881,6 +881,8 @@ button { font-family: inherit; }
 .cc-item-precio-old { font-size: 11px; color: var(--oak-55); text-decoration: line-through; }
 .cc-item-parcial { font-size: 10px; color: var(--gold-bright); font-weight: 600; }
 .cc-item-venc-manual { font-size: 10px; color: var(--teal-bright); display: flex; align-items: center; gap: 4px; }
+.cc-item-cambio { font-size: 10px; color: var(--oak-55); display: flex; align-items: flex-start; gap: 4px; line-height: 1.4; }
+.cc-item-cambio .ti { font-size: 12px; flex-shrink: 0; margin-top: 1px; }
 .cc-item-acts { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .ev-nota { font-size: 12px; color: var(--oak-55); margin: 2px 0 8px; line-height: 1.5; }
 .ev-nota strong { color: var(--pale-oak); }
@@ -954,6 +956,8 @@ button { font-family: inherit; }
 .pay-mode { display: flex; gap: 8px; }
 .pay-mode-btn { flex: 1; border: 1px solid var(--oak-25); background: var(--oak-08); color: var(--oak-60); padding: 9px; border-radius: 9px; cursor: pointer; font-size: 12px; letter-spacing: 0.06em; transition: background 0.15s, color 0.15s; }
 .pay-mode-btn.selected { background: var(--oak-20); color: var(--pale-oak); border-color: var(--oak-55); }
+/* tres opciones (simple / dividido / a cuenta): entran apretadas en el celu */
+.pay-mode-3 .pay-mode-btn { padding: 9px 4px; font-size: 11px; letter-spacing: 0.03em; }
 .split-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 8px; }
 .split-row select, .split-row input { background: rgba(4,31,30,0.6); border: 1px solid var(--oak-35); color: var(--pale-oak); font-family: 'Cinzel', serif; font-size: 13px; padding: 8px; border-radius: 8px; width: 100%; }
 .split-row select option { background: var(--evergreen); }

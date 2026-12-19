@@ -353,6 +353,28 @@ function abrirNuevaCuenta() {
 // de cambio y el carrito. El credito es el precio BASE (sin el recargo por
 // vencimiento): el recargo es un castigo por demorarse en pagar, no algo que la
 // prenda valga al devolverla.
+// Rastro de los cambios de una prenda de la cuenta. Al cambiarla se REESCRIBE
+// la fila con la prenda nueva, asi que sin esto la vieja desaparecia como si
+// nunca hubiera estado y no quedaba registro de que hubo un cambio.
+function cambiosItemHTML(i) {
+  if (!i.cambios || !i.cambios.length) return "";
+  return i.cambios.map((c) => {
+    const a = c.antes || {};
+    const dif = Number(c.diferencia) || 0;
+    let detalle;
+    if (Math.abs(dif) < 1) detalle = "sin diferencia";
+    else if (dif > 0) {
+      detalle = "+" + formatPrecio(dif) + (c.modo === "pagar" ? " cobrados" : c.modo === "voucher" ? " en voucher" : " a la cuenta");
+    } else {
+      detalle = formatPrecio(-dif) + " a favor" + (c.modo === "voucher" ? " (voucher)" : " (bajo la cuenta)");
+    }
+    const antes = `${a.marca || ""} ${a.codigo || ""}`.trim()
+      + ` talle ${talleLegiblePorCodigo(a.talle, a.codigo)} · ${a.color || ""}`
+      + ` (${formatPrecio((a.precio || 0) * (a.cantidad || 1))})`;
+    return `<span class="cc-item-cambio"><i class="ti ti-arrows-exchange"></i> Cambiada el ${fmtFecha(c.fecha)} · antes era ${escAttr(antes)} · ${detalle}</span>`;
+  }).join("");
+}
+
 function itemCuentaComoVenta(item) {
   const credito = (item.precio || 0) * (item.cantidad || 1);
   return {
@@ -407,6 +429,7 @@ function abrirDetalleCuenta(cuentaId) {
               : `<span class="cc-item-venc">Vence en ${dias}d · ${fmtFecha(venc.toISOString())}</span>`}
             ${tieneVencimientoManual(i) ? `<span class="cc-item-venc-manual"><i class="ti ti-calendar-check"></i> Vencimiento corregido a mano</span>` : ""}
             ${parcial ? `<span class="cc-item-parcial">Abonado ${formatPrecio(i.abonado)} · falta ${formatPrecio(i.falta)}</span>` : ""}
+            ${cambiosItemHTML(i)}
           </div>
           <div class="cc-item-precios">
             ${vencido ? `<span class="cc-item-precio-old">${formatPrecio(i.precio * i.cantidad)}</span>` : ""}
@@ -414,8 +437,8 @@ function abrirDetalleCuenta(cuentaId) {
           </div>
           <div class="cc-item-acts">
             <button class="v-icon" data-venc="${i.id}" title="Corregir vencimiento"><i class="ti ti-calendar"></i></button>
-            <button class="v-icon" data-cambiar="${i.id}" title="Cambiar esta prenda"><i class="ti ti-arrows-exchange"></i></button>
-            <button class="v-icon danger" data-quitar="${i.id}" title="Quitar (repone stock)"><i class="ti ti-x"></i></button>
+            ${i.esDiferencia ? "" : `<button class="v-icon" data-cambiar="${i.id}" title="Cambiar esta prenda"><i class="ti ti-arrows-exchange"></i></button>`}
+            <button class="v-icon danger" data-quitar="${i.id}" title="${i.esDiferencia ? "Quitar de la cuenta" : "Quitar (repone stock)"}"><i class="ti ti-x"></i></button>
           </div>
         </div>`;
       }).join("")
@@ -437,12 +460,13 @@ function abrirDetalleCuenta(cuentaId) {
                 <span>${i.marca} · ${i.codigo}</span>
                 <span class="cc-item-var">Talle ${talleLegiblePorCodigo(i.talle, i.codigo)} · ${i.color} · x${i.cantidad}</span>
                 <span class="cc-item-saldada-tag"><i class="ti ti-check"></i> Saldada${i.fechaSaldada ? " el " + fmtFecha(i.fechaSaldada) : ""}</span>
+                ${cambiosItemHTML(i)}
               </div>
               <div class="cc-item-precios">
                 <span class="cc-item-precio">${formatPrecio(i.precioActual)}</span>
               </div>
               <div class="cc-item-acts">
-                <button class="v-icon" data-cambiar="${i.id}" title="Cambiar esta prenda"><i class="ti ti-arrows-exchange"></i></button>
+                ${i.esDiferencia ? "" : `<button class="v-icon" data-cambiar="${i.id}" title="Cambiar esta prenda"><i class="ti ti-arrows-exchange"></i></button>`}
               </div>
             </div>`).join("")}
         </div>
@@ -532,7 +556,9 @@ function abrirDetalleCuenta(cuentaId) {
       dobleConfirmacion({
         titulo: "Quitar prenda",
         mensaje1: `Vas a quitar ${i.marca} ${i.codigo} de la cuenta.`,
-        mensaje2: "Se repone al stock y baja la deuda. ¿Confirmás?",
+        mensaje2: i.esDiferencia
+          ? "Baja la deuda. No toca el stock: es una diferencia, no una prenda. ¿Confirmás?"
+          : "Se repone al stock y baja la deuda. ¿Confirmás?",
         textoBoton: "Quitar",
         onOk: async () => {
           const rQ = await API.quitarItemCuenta(i.id, i);

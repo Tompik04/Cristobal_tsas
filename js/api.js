@@ -798,7 +798,11 @@ const API = {
         }
         // El ingreso del día del cambio es SOLO la diferencia que pagó el cliente,
         // no el precio total de la prenda nueva (lo anterior ya se cobró el día de la venta original).
-        const cobradoHoy = (p.diferencia && p.diferencia > 0) ? p.diferencia : 0;
+        // Si la diferencia va a una cuenta corriente, hoy no entró nada: la
+        // plata se cuenta el día que la cuenta se cobre, como cualquier otra
+        // prenda que se lleva sin pagar.
+        const aCuenta = !!(p.cuentaDiferencia && p.cuentaDiferencia.cuentaId);
+        const cobradoHoy = (!aCuenta && p.diferencia && p.diferencia > 0) ? p.diferencia : 0;
         const rv = await this.registrarVenta(p.lineasNuevas, pago, {
           fechaVenta: fechaCambio,
           inicioCambio: fechaCambio.slice(0, 10),
@@ -808,6 +812,23 @@ const API = {
           cambioDe: cambioDeIds || (p.ventaDevuelta ? p.ventaDevuelta.id : null),
         });
         if (rv && rv.ok) idVentaNueva = rv.idVenta;
+      }
+      // La diferencia va a la cuenta corriente de un cliente en vez de cobrarse.
+      // Entra como una fila de `cuenta_items` porque la deuda de una cuenta se
+      // calcula como (items − pagos): es la única forma de SUMAR deuda. Va
+      // marcada `es_diferencia` para que no se ofrezca como prenda en Cambios:
+      // la prenda que se llevó ya está en `ventas` con su valor completo, que
+      // es el que hay que acreditarle si la vuelve a cambiar.
+      if (p.cuentaDiferencia && p.cuentaDiferencia.cuentaId && p.cuentaDiferencia.monto > 0) {
+        const cd = p.cuentaDiferencia;
+        const prenda = (p.lineasNuevas && p.lineasNuevas[0]) || {};
+        const rc = await this.agregarItemsCuenta(cd.cuentaId, [{
+          codigo: prenda.codigo || "",
+          marca: "Diferencia de cambio" + (prenda.marca ? " · " + prenda.marca : ""),
+          talle: prenda.talle || "", color: prenda.color || "",
+          cantidad: 1, precio: cd.monto, esDiferencia: true,
+        }], { sinStock: true, fecha: fechaCambio });
+        if (!rc.ok) return { ok: false, error: "El cambio se hizo pero no se pudo anotar la diferencia en la cuenta: " + rc.error, parcial: true, idVenta: idVentaNueva };
       }
       if (p.voucher) await this.crearVoucher(p.voucher);
       if (p.voucherUsado) await this.usarVoucher(p.voucherUsado);
@@ -1204,7 +1225,10 @@ const API = {
         cuentas: cuentas.map((c) => ({ id: c.id, nombre: c.nombre, apellido: c.apellido || "", telefono: String(c.telefono || ""), creada: normalizarFechaISO(c.creada) })),
         // vencimiento: fecha sin hora (yyyy-mm-dd) y NULL en la mayoría de las filas.
         // NULL = se deriva de la fecha; solo tiene valor si se corrió a mano.
-        items: items.map((i) => ({ id: i.id, cuentaId: i.cuenta_id, codigo: i.codigo, marca: i.marca, talle: String(i.talle), color: i.color, cantidad: Number(i.cantidad) || 0, precio: Number(i.precio) || 0, fecha: normalizarFechaISO(i.fecha), vencimiento: i.vencimiento || null })),
+        // inicioCambio: arranque de la ventana de cambio. NULL = se deriva de `fecha`.
+        // cambios: historial de cambios de esa prenda (null si nunca se cambió).
+        // esDiferencia: la fila es una diferencia de precio anotada, no una prenda.
+        items: items.map((i) => ({ id: i.id, cuentaId: i.cuenta_id, codigo: i.codigo, marca: i.marca, talle: String(i.talle), color: i.color, cantidad: Number(i.cantidad) || 0, precio: Number(i.precio) || 0, fecha: normalizarFechaISO(i.fecha), vencimiento: i.vencimiento || null, inicioCambio: i.inicio_cambio || null, cambios: Array.isArray(i.cambios) ? i.cambios : null, esDiferencia: !!i.es_diferencia })),
         pagos: pagos.map((p) => ({ id: p.id, cuentaId: p.cuenta_id, monto: Number(p.monto) || 0, salda: p.salda != null ? Number(p.salda) : null, metodoPago: p.metodo_pago, fecha: normalizarFechaISO(p.fecha) })),
       };
     } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
@@ -1237,6 +1261,9 @@ const API = {
           cantidad: l.cantidad, precio: l.precio,
         };
         if (o.fecha) fila.fecha = o.fecha;
+        // una diferencia de cambio suma deuda pero no es una prenda que se
+        // llevó el cliente: no se ofrece para cambiar
+        if (l.esDiferencia || o.esDiferencia) fila.es_diferencia = true;
         return fila;
       });
       await SB.insert("cuenta_items", filas);
@@ -1265,6 +1292,8 @@ const API = {
         if (cambios[k] !== undefined) fila[k] = cambios[k];
       });
       if (cambios.talle !== undefined) fila.talle = String(cambios.talle);
+      if (cambios.inicioCambio !== undefined) fila.inicio_cambio = cambios.inicioCambio;
+      if (cambios.cambios !== undefined) fila.cambios = cambios.cambios;
       await SB.update("cuenta_items", "id=eq." + enc(itemId), fila);
       return { ok: true };
     } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
@@ -1320,11 +1349,30 @@ const API = {
           : `No se pudo reservar ${etiqueta}: ${r.error || "falló la conexión"}. No se cambió nada.` };
       }
 
-      // 2) reescribir el item con la primera prenda nueva
+      // 2) reescribir el item con la primera prenda nueva.
+      //    Se anota QUE prenda habia antes: la fila se reescribe, asi que sin
+      //    esto la prenda vieja desaparecia como si nunca hubiera estado y no
+      //    quedaba rastro de que hubo un cambio.
+      //    Y la ventana de cambio arranca de cero el dia del cambio, igual que
+      //    en una venta normal: antes heredaba la fecha de la compra original y
+      //    la prenda nueva nacia con los dias que sobraban (o con ninguno).
+      //    `fecha` NO se toca: es la que ordena el reparto FIFO de los pagos.
       const primera = nuevas[0];
+      const historial = (Array.isArray(item.cambios) ? item.cambios.slice() : []);
+      historial.push({
+        fecha,
+        modo: p.modo || "cuenta",
+        diferencia: Number(p.diferencia) || 0,
+        antes: {
+          codigo: item.codigo, marca: item.marca, talle: String(item.talle),
+          color: item.color, cantidad: item.cantidad || 1, precio: item.precio || 0,
+        },
+      });
       const ru = await this.actualizarItemCuenta(item.id, {
         codigo: primera.codigo, marca: primera.marca, talle: primera.talle,
         color: primera.color, cantidad: primera.cantidad, precio: precioEnCuenta(primera) / (primera.cantidad || 1),
+        inicioCambio: fechaLocalISO(fecha),
+        cambios: historial,
       });
       if (!ru.ok) {
         for (const d of reservadas) {
@@ -1370,8 +1418,10 @@ const API = {
   async quitarItemCuenta(itemId, item) {
     if (CONFIG.MODO_PRUEBA) return { ok: true };
     try {
-      // reponer stock al quitar la prenda de la cuenta
-      if (item) await this.ajustarStockPorVariante(item.codigo, item.talle, item.color, item.cantidad);
+      // reponer stock al quitar la prenda de la cuenta. Una diferencia de cambio
+      // no es una prenda: la que se llevó el cliente ya salió del stock como
+      // venta, así que reponerla acá inventaría una unidad que no existe.
+      if (item && !item.esDiferencia) await this.ajustarStockPorVariante(item.codigo, item.talle, item.color, item.cantidad);
       await SB.remove("cuenta_items", "id=eq." + enc(itemId));
       return { ok: true };
     } catch (e) { return { ok: false, error: mensajeDeError(e) }; }
