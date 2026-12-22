@@ -738,6 +738,7 @@ function abrirPagoCuenta(cuentaId, deuda) {
       </div>
       <p class="login-sub" style="text-align:center">Método de pago</p>
       <div class="pay-grid">${pagos1}</div>
+      <button class="btn-factura-manual" id="btnFacturaManual"><i class="ti ti-file-invoice"></i> Hacer factura</button>
       <div class="field">
         <label>Fecha del pago</label>
         <input class="sinput" type="datetime-local" id="ccFecha" value="${ahoraLocalInput()}">
@@ -817,6 +818,45 @@ function abrirPagoCuenta(cuentaId, deuda) {
     btn.disabled = !(saldaFinal > 0 && metodo && saldaFinal <= deuda + 0.5);
   }
 
+  // Cobrar una cuenta con tarjeta mueve plata con tarjeta igual que una venta,
+  // así que también va a `facturas`. Antes este popup no pedía nada y el cobro
+  // no aparecía en la pestaña Facturas. Mismo panel compartido (js/factura.js).
+  function chequearFactura() {
+    if (metodo === "Débito" || metodo === "Crédito") {
+      return PanelFactura.abrir(metodo, {
+        alCerrar: () => {
+          if (PanelFactura.exigeFactura([metodo])) {
+            toast("La factura es obligatoria para débito y crédito");
+            return false;
+          }
+          return true;
+        },
+      });
+    }
+    // transferencia y efectivo no exigen factura: el panel no se abre solo para
+    // no llenar la pestaña Facturas de filas vacías. Está el botón de abajo.
+    PanelFactura.cerrar();
+  }
+
+  // abrir la factura a mano: para una transferencia que sí hay que facturar, o
+  // por si con tarjeta no se abrió solo
+  const btnFacMan = document.getElementById("btnFacturaManual");
+  if (btnFacMan) btnFacMan.onclick = () => {
+    if (PanelFactura.abierto) {
+      if (PanelFactura.exigeFactura([metodo])) return toast("La factura es obligatoria para débito y crédito");
+      return PanelFactura.cerrar();
+    }
+    PanelFactura.abrir(metodo || "Efectivo", {
+      alCerrar: () => {
+        if (PanelFactura.exigeFactura([metodo])) {
+          toast("La factura es obligatoria para débito y crédito");
+          return false;
+        }
+        return true;
+      },
+    });
+  };
+
   document.querySelectorAll("[data-m]").forEach((b) => {
     b.onclick = () => {
       document.querySelectorAll(".pay-opt").forEach((x) => x.classList.remove("selected"));
@@ -825,6 +865,7 @@ function abrirPagoCuenta(cuentaId, deuda) {
       // mostrar segundo input solo si el método tiene recargo
       pagaWrap.style.display = tieneRecargo() ? "" : "none";
       if (!tieneRecargo()) { inPaga.value = ""; inPaga.disabled = false; inSalda.disabled = false; }
+      chequearFactura();
       recalcular();
     };
   });
@@ -836,11 +877,28 @@ function abrirPagoCuenta(cuentaId, deuda) {
     if (saldaFinal <= 0) return toast("Ingresá cuánto salda");
     if (saldaFinal > deuda + 0.5) return toast("El monto supera la deuda");
     if (!metodo) return toast("Elegí un método de pago");
+    const datosFac = PanelFactura.leer();
+    if (PanelFactura.exigeFactura([metodo]) && !PanelFactura.incompleto()) {
+      const falta = PanelFactura.queFalta(datosFac);
+      if (falta) return toast(falta);
+    }
     // usar la fecha elegida (puede ser de un día anterior)
     const fVal = document.getElementById("ccFecha").value;
     const fecha = fVal ? new Date(fVal).toISOString() : new Date().toISOString();
     const res = await API.registrarPagoCuenta(cuentaId, Math.round(cobradoFinal), metodo, Math.round(saldaFinal), fecha);
     if (!res || !res.ok) return toast("No se pudo registrar el pago. Revisá la conexión e intentá de nuevo.");
+
+    // la factura va despues, enganchada al cobro que acaba de quedar grabado
+    if (datosFac) {
+      const rf = await PanelFactura.guardar(datosFac, {
+        ventaId: res.idPago || cuentaId,
+        monto: Math.round(cobradoFinal),
+        metodoPago: metodo,
+        fecha,
+      });
+      if (!rf.ok) toast("El pago se registró, pero falló la factura. Cargala a mano.", 8000);
+    }
+    PanelFactura.cerrar();
     const pct = descuentoPct();
     toast(pct > 0
       ? `Pago registrado · saldó ${formatPrecio(Math.round(saldaFinal))} cobrando ${formatPrecio(Math.round(cobradoFinal))} (${pct}% desc)`
