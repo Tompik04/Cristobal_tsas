@@ -956,6 +956,11 @@ button { font-family: inherit; }
 .pay-mode { display: flex; gap: 8px; }
 .pay-mode-btn { flex: 1; border: 1px solid var(--oak-25); background: var(--oak-08); color: var(--oak-60); padding: 9px; border-radius: 9px; cursor: pointer; font-size: 12px; letter-spacing: 0.06em; transition: background 0.15s, color 0.15s; }
 .pay-mode-btn.selected { background: var(--oak-20); color: var(--pale-oak); border-color: var(--oak-55); }
+/* abrir el panel de factura a mano, por si no salió solo */
+.btn-factura-manual { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; margin-top: 8px; border: 1px dashed var(--oak-35); background: transparent; color: var(--oak-60); padding: 8px; border-radius: 9px; cursor: pointer; font-family: 'Cinzel', serif; font-size: 11px; letter-spacing: 0.06em; transition: color 0.15s, border-color 0.15s; }
+.btn-factura-manual:hover { color: var(--pale-oak); border-color: var(--oak-55); }
+.btn-factura-manual .ti { font-size: 14px; }
+
 /* tres opciones (simple / dividido / a cuenta): entran apretadas en el celu */
 .pay-mode-3 .pay-mode-btn { padding: 9px 4px; font-size: 11px; letter-spacing: 0.03em; }
 .split-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 8px; }

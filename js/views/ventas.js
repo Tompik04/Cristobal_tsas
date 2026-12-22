@@ -678,6 +678,8 @@ function abrirPopupVenta(lineas, opts) {
         <button class="pay-mode-btn" id="modoDiv">Pago dividido</button>
       </div>
 
+      <button class="btn-factura-manual" id="btnFacturaManual"><i class="ti ti-file-invoice"></i> Hacer factura</button>
+
       <div id="paySimple">
         <p class="login-sub" style="text-align:center">Método de pago</p>
         <div class="pay-grid">${pagos1}</div>
@@ -1183,6 +1185,21 @@ function abrirPopupVenta(lineas, opts) {
     });
   }
   function cerrarPanelFactura() { PanelFactura.cerrar(); }
+
+  // Salida de emergencia: el panel se abre solo al elegir tarjeta, pero si por
+  // lo que sea no aparecio, desde acá se abre a mano y la venta se puede cerrar.
+  const btnFacMan = document.getElementById("btnFacturaManual");
+  if (btnFacMan) btnFacMan.onclick = () => {
+    const usados = metodosEnUso().filter(Boolean);
+    const metodo = usados.find((m) => m === "Débito" || m === "Crédito")
+      || usados.find((m) => m === "Transferencia") || usados[0] || "Efectivo";
+    // cerrarlo desde acá respeta la misma regla que la X del panel
+    if (PanelFactura.abierto) {
+      if (PanelFactura.exigeFactura(metodosEnUso())) return toast("La factura es obligatoria para débito y crédito");
+      return PanelFactura.cerrar();
+    }
+    abrirPanelFactura(metodo);
+  };
   function leerFactura() { return PanelFactura.leer(); }
 
   // --- seña (reservar prendas y pagar en cuotas) ---

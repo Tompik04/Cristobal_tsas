@@ -1299,7 +1299,8 @@ async function abrirIntercambioCuenta(devuelta) {
       <div class="ccx-metodos">
         ${MEDIOS_PAGO.map((m, n) => `<button class="pay-btn${n === 0 ? " activo" : ""}" data-metodo="${m}">${m}</button>`).join("")}
       </div>
-      <p class="ccx-total" id="ccxTotal"></p>`;
+      <p class="ccx-total" id="ccxTotal"></p>
+      <button class="btn-factura-manual" id="btnFacturaManual"><i class="ti ti-file-invoice"></i> Hacer factura</button>`;
     const refrescar = () => {
       const el = document.querySelector(".ccx-metodos .pay-btn.activo");
       const metodo = el ? el.dataset.metodo : MEDIOS_PAGO[0];
@@ -1317,6 +1318,25 @@ async function abrirIntercambioCuenta(devuelta) {
         refrescar();
       };
     });
+    // salida de emergencia por si el panel no se abrió solo
+    const btnFacMan = document.getElementById("btnFacturaManual");
+    if (btnFacMan) btnFacMan.onclick = () => {
+      if (PanelFactura.abierto) {
+        if (cobraAhora() && PanelFactura.exigeFactura([metodoElegido()])) {
+          return toast("La factura es obligatoria para débito y crédito");
+        }
+        return PanelFactura.cerrar();
+      }
+      PanelFactura.abrir(metodoElegido(), {
+        alCerrar: () => {
+          if (cobraAhora() && PanelFactura.exigeFactura([metodoElegido()])) {
+            toast("La factura es obligatoria para débito y crédito");
+            return false;
+          }
+          return true;
+        },
+      });
+    };
     chequearFactura();
     refrescar();
   }

@@ -15,8 +15,17 @@
    ============================================================ */
 
 const PanelFactura = {
-  abierto: false,
   bancos: [],
+  // opciones del flujo que lo abrio (alCerrar). Se pisan si lo vuelve a abrir
+  // otro metodo, asi la traba de cierre siempre es la del flujo actual.
+  opts: {},
+
+  // `abierto` sale del DOM y no de un flag propio. Antes era una variable que
+  // se ponia en true ANTES de un await: si en ese rato se cerraba el panel
+  // (cambiar de metodo en el desplegable dispara cerrar+abrir), quedaba el
+  // panel a la vista con `abierto` en false, `leer()` devolvia null y la venta
+  // no se podia confirmar: "falta completar la factura" con la factura llena.
+  get abierto() { return !!document.getElementById("facturaPanel"); },
 
   CLAVE: "cristobal_factura_borrador",
   CAMPOS: ["facNumero", "facNombre", "facDni", "facTel", "facTarjeta", "facBanco", "facCuotas"],
@@ -57,8 +66,14 @@ const PanelFactura = {
   // ---- panel ----
   // opts.alCerrar: devuelve true si se puede cerrar. Sirve para que la venta
   // impida cerrarlo cuando se cobra con débito o crédito (ahí es obligatorio).
-  async abrir(metodo, opts) {
-    const o = opts || {};
+  // OJO: esta funcion NO espera a la red. El panel se arma y se cuelga del DOM
+  // en el acto, y el numero de factura y los bancos se completan despues. Antes
+  // esperaba las dos consultas ANTES de mostrar nada: en ese hueco entraban
+  // otros cierres y aperturas (cada cambio de metodo dispara uno) y terminaba
+  // con el panel a la vista pero "cerrado", o con DOS paneles superpuestos y
+  // `leer()` leyendo el de atras, vacio, asi que la venta no se podia cerrar.
+  abrir(metodo, opts) {
+    this.opts = opts || {};
     if (this.abierto) {
       // ya está abierto: solo actualizar el método
       const mp = document.getElementById("facMetodo");
@@ -68,12 +83,6 @@ const PanelFactura = {
       if (zona) zona.style.display = (metodo === "Transferencia") ? "none" : "block";
       return;
     }
-    this.abierto = true;
-
-    // cargar bancos y el próximo número de factura
-    const [resB, resN] = await Promise.all([API.getBancos(), API.siguienteNumeroFactura()]);
-    this.bancos = resB.ok ? resB.bancos : [];
-    const numero = resN.numero || "0001";
 
     const panel = document.createElement("aside");
     panel.className = "factura-panel";
@@ -86,7 +95,7 @@ const PanelFactura = {
       <div class="factura-body">
         <div class="fac-row">
           <label>N° Factura</label>
-          <input type="text" id="facNumero" value="${numero}">
+          <input type="text" id="facNumero" placeholder="Buscando el último…">
         </div>
         <div class="fac-row">
           <label>Nombre y apellido</label>
@@ -145,15 +154,29 @@ const PanelFactura = {
     });
 
     document.getElementById("facCerrar").onclick = () => {
-      if (o.alCerrar && o.alCerrar() === false) return;
+      const alCerrar = this.opts.alCerrar;
+      if (alCerrar && alCerrar() === false) return;
       this.cerrar();
     };
+
+    // el número y los bancos llegan de la base; el panel ya está a la vista
+    this.completarDesdeLaBase();
+  },
+
+  // Rellena lo que hay que ir a buscar. No pisa nada que ya haya tipeado el
+  // usuario, porque mientras tanto el panel estuvo editable.
+  async completarDesdeLaBase() {
+    const [resB, resN] = await Promise.all([API.getBancos(), API.siguienteNumeroFactura()]);
+    this.bancos = resB.ok ? resB.bancos : [];
+    const lista = document.getElementById("listaBancos");
+    if (lista) lista.innerHTML = this.bancos.map((b) => `<option value="${escAttr(b)}">`).join("");
+    const num = document.getElementById("facNumero");
+    if (num && !num.value.trim()) num.value = resN.numero || "0001";
   },
 
   cerrar() {
-    const p = document.getElementById("facturaPanel");
-    if (p) p.remove();
-    this.abierto = false;
+    // todos: si alguna vez quedaron dos superpuestos, se van los dos
+    document.querySelectorAll(".factura-panel").forEach((p) => p.remove());
     // cerrarlo a mano es decir "esta factura no va": el borrador ya no sirve
     this.borrarBorrador();
   },
@@ -161,6 +184,7 @@ const PanelFactura = {
   // lee los datos del panel (o null si no está abierto)
   leer() {
     if (!this.abierto) return null;
+
     const val = (id) => (document.getElementById(id) || {}).value || "";
     return {
       numero: val("facNumero"),
