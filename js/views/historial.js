@@ -99,7 +99,9 @@ async function cargarHistorial() {
   // si se cambió de sección mientras cargaba, el contenedor ya no está
   if (!fcont) return;
   fcont.innerHTML = "";
-  const tallesDisp = ordenarTalles(new Set(_ventasHist.map((v) => v.talle)));
+  // los pagos de cuenta, de seña y los vouchers no son prendas: su talle es un
+  // "—" de relleno y no tiene que aparecer en el filtro
+  const tallesDisp = ordenarTalles(new Set(_ventasHist.filter((v) => !v.esPagoCuenta).map((v) => v.talle)));
   // límites del filtro de fecha: en modo normal solo hoy y ayer
   const hoy = new Date().toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
   const ayerD = new Date(); ayerD.setDate(ayerD.getDate() - 1);
@@ -242,7 +244,12 @@ function histRowHTML(v, filtroPago, colorCarrito) {
       <div class="c-meta">
         ${v.esVoucher
           ? `<span class="c-vars"><strong>${v.color || "—"}</strong> · saldo ${formatPrecio(v.voucherMonto)}${v.voucherBonif > 0 ? ` · bonificás ${formatPrecio(v.voucherBonif)}` : ""}</span>`
-          : `<span class="c-vars">Talle <strong>${talleLegiblePorCodigo(v.talle, v.codigo)}</strong> · Color <strong>${v.color}</strong> · x${v.cantidad}${ofertaTxt}</span>`}
+          : v.esPagoCuenta
+            // un pago de cuenta o de seña no es una prenda: no tiene talle ni
+            // color. El nombre del cliente viaja en `color` (así entra en los
+            // filtros y en el buscador), pero acá se muestra como lo que es.
+            ? `<span class="c-vars"><strong>${v.color || "—"}</strong></span>`
+            : `<span class="c-vars">Talle <strong>${talleLegiblePorCodigo(v.talle, v.codigo)}</strong> · Color <strong>${v.color}</strong> · x${v.cantidad}${ofertaTxt}</span>`}
         <span class="c-fecha">${fmtFechaHora(v.fechaHora)}${pago}</span>
         ${v.restaurada ? `<span class="c-estado vencido">Restaurada</span>` : ""}
         ${detalleCambioHTML(v)}
